@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GuitarVisionTab — 오디오-비전 기타 연주법 자동 추출 스튜디오</title>
+  <link rel="stylesheet" href="/css/styles.css?v=2.2" />
+  <script src="/vendor/alphatab/alphaTab.min.js"></script>
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Top Studio Header -->
+    <header class="topbar card">
+      <div class="brand">
+        <span class="brand-badge">GVT</span>
+        <div>
+          <h1>GuitarVisionTab Studio</h1>
+          <p class="subtitle">통기타 · 일렉기타 오디오-비전 멀티모달 연주법 추출 &amp; 실시간 가로 악보 플레이어</p>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button class="btn btn-settings" id="btn-open-settings" title="기타 음색, 튜닝, 카포, 연산 장치, 반주 분리 설정">
+          <span>⚙ 분석 설정</span>
+          <span class="settings-summary-tag" id="settings-summary-tag">자동(통/일렉) · 자동 튜닝</span>
+        </button>
+
+        <div class="device-pill" id="device-status-pill" title="현재 활성 연산 장치">
+          <span class="dot"></span>
+          <span id="device-status-text">장치 확인 중...</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Single-Row Clean Source Input Bar (Settings moved to Settings Modal!) -->
+    <section id="source-bar" class="card source-bar"></section>
+
+    <!-- Progress Bar -->
+    <section id="progress-panel" class="card progress-panel hidden">
+      <div class="progress-head">
+        <strong id="progress-stage">분석 준비 중...</strong>
+        <span id="progress-percent">0%</span>
+      </div>
+      <div class="progress-track">
+        <div id="progress-fill" class="progress-fill" style="width: 0%"></div>
+      </div>
+    </section>
+
+    <!-- Initial Welcome Card (Before a video/demo is loaded) -->
+    <section id="welcome-card" class="card welcome-card">
+      <div class="welcome-top">
+        <div>
+          <h2>동영상이나 유튜브 구간을 불러오면 좌측 가로 진행 타브 악보와 우측 연주 영상이 실시간 동기화됩니다</h2>
+          <p class="welcome-desc">기타 음색·튜닝·카포·연산 장치(GPU/CPU)·Demucs 반주 분리 옵션은 우측 상단 <strong>⚙ 분석 설정</strong> 메뉴에서 언제든 변경할 수 있습니다.</p>
+        </div>
+        <div class="welcome-demos">
+          <button class="btn btn-primary" id="welcome-demo-full">▶ 샘플 체험: 양손·지판 선명</button>
+          <button class="btn btn-amber" id="welcome-demo-partial">⚠ 샘플 체험: 오른손 미노출·경고</button>
+        </div>
+      </div>
+
+      <div class="feature-grid">
+        <div class="feat">
+          <h3>대형 가로 스크롤 악보 &amp; 인캔버스 편집</h3>
+          <p>고정 기준선 흐름 모드와 커서 패닝 모드를 지원하며, 음표 원형 숫자를 클릭하면 같은 세로선 다른 줄에 점선 대체 프렛(고스트)이 바로 나타나 원클릭으로 운지를 교정합니다.</p>
+        </div>
+        <div class="feat">
+          <h3>사전 가시성 진단 경고 &amp; 결측 유추</h3>
+          <p>손이나 기타 일부가 안 나오는 영상은 채보 전에 경고창으로 먼저 안내하고, 미세 발음 시차와 인체공학 Viterbi 보간으로 빈 정보를 유추해 냅니다.</p>
+        </div>
+        <div class="feat">
+          <h3>실시간 영상·지판 미러링 &amp; 4종 파일 저장</h3>
+          <p>우측 축소 동영상의 AI 손·지판 오버레이와 보조 지판 GUI가 실시간 연동되며, Guitar Pro(.gp5), MusicXML, PDF, MIDI로 즉시 내보낼 수 있습니다.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Studio Split Workspace: LEFT Large Horizontal Animated Score (68%) | RIGHT Compact Video + Mini Fretboard (32%) -->
+    <main id="workspace" class="workspace hidden">
+      <div class="studio-grid">
+        <!-- LEFT: Large Horizontal Score Animation & Integrated Ghost/Context Editor -->
+        <section id="tab-pane" class="card score-pane"></section>
+
+        <!-- RIGHT: Compact Real Video Player + Collapsible Auxiliary Mini Fretboard + Quick Guide -->
+        <aside class="right-sidebar">
+          <section id="video-pane" class="card compact-video-card"></section>
+          <section id="minifret-pane" class="card minifret-card"></section>
+          <section class="card guide-card">
+            <div class="guide-title">조작 가이드</div>
+            <p>• 좌측 악보의 <strong>프렛 원형 숫자</strong>를 클릭하면 같은 세로선 다른 줄에 <strong>점선 대체 프렛(고스트)</strong>이 바로 나타나 원클릭으로 줄을 옮길 수 있습니다.</p>
+            <p>• 기타 음색, 튜닝, 카포, GPU/CPU 전환, 반주 분리는 상단 <strong>⚙ 분석 설정</strong> 창에서 변경 후 재분석할 수 있습니다.</p>
+          </section>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- Dedicated Analysis Settings Menu Modal -->
+  <div id="settings-modal-root" class="modal-backdrop hidden"></div>
+
+  <!-- Pre-flight Diagnostic & Warning Modal -->
+  <div id="diagnostic-modal-root" class="modal-backdrop hidden"></div>
+
+  <script type="module" src="/js/app.js?v=2.2"></script>
+</body>
+</html>
