@@ -75,6 +75,7 @@ def test_assets_and_static_serving() -> None:
         "/js/app.js",
         "/js/SourceInput.js",
         "/js/SettingsModal.js",
+        "/js/Fretboard3DHand.js",
         "/js/SyncTabViewer.js",
         "/js/SyncVideoPlayer.js",
         "/js/MiniFretboard.js",
@@ -83,6 +84,13 @@ def test_assets_and_static_serving() -> None:
     ):
         r_mod = client.get(static_path)
         assert r_mod.status_code == 200, f"Failed static route: {static_path}"
+        if static_path == "/js/Fretboard3DHand.js":
+            assert "Fretboard3DHandGL" in r_mod.text
+        if static_path == "/js/SyncTabViewer.js":
+            assert "3D 손·지판" in r_mod.text
+        if static_path == "/js/SyncVideoPlayer.js":
+            assert "% 3 !== 0" in r_mod.text
+            assert "fret_offset" in r_mod.text
 
 
 def test_hardware_device_switching() -> None:
@@ -789,3 +797,4 @@ def test_headless_nut_cutoff_and_multicut_shot_tracking() -> None:
     assert f4 is not None and f4.string == 2 and f4.fret == 6
     assert d4 is not None and d4.string == 3 and d4.fret == 7
     assert g4 is not None and g4.string == 2 and g4.fret == 8
+    assert overlays and all(isinstance(ov.fret_offset, int) and ov.fret_offset >= 0 for ov in overlays)

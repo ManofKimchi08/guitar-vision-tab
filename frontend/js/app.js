@@ -1,9 +1,9 @@
-import { renderSourceInput } from "./SourceInput.js?v=2.2";
-import { SettingsManager } from "./SettingsModal.js?v=2.2";
-import { showDiagnosticModal } from "./DiagnosticModal.js?v=2.2";
-import { SyncVideoPlayer } from "./SyncVideoPlayer.js?v=2.2";
-import { SyncTabViewer } from "./SyncTabViewer.js?v=2.2";
-import { MiniFretboardCard } from "./MiniFretboard.js?v=2.2";
+import { renderSourceInput } from "./SourceInput.js?v=2.5";
+import { SettingsManager } from "./SettingsModal.js?v=2.5";
+import { showDiagnosticModal } from "./DiagnosticModal.js?v=2.5";
+import { SyncVideoPlayer } from "./SyncVideoPlayer.js?v=2.5";
+import { SyncTabViewer } from "./SyncTabViewer.js?v=2.5";
+import { MiniFretboardCard } from "./MiniFretboard.js?v=2.5";
 
 const state = {
   sessionId: null,
@@ -51,6 +51,10 @@ const settingsManager = new SettingsManager(
   document.getElementById("settings-summary-tag"),
   {
     async onSave(newSettings, shouldReanalyze) {
+      const disp = settingsManager.getDisplayOptions();
+      tabViewer.setWoodTheme(disp.neck_wood);
+      miniFretboard.setWoodTheme(disp.neck_wood);
+      miniFretboard.setLeftHanded(disp.left_handed);
       await refreshDevicePill(newSettings.device_mode);
       if (shouldReanalyze && state.sessionId) {
         await startTranscription();
@@ -59,15 +63,20 @@ const settingsManager = new SettingsManager(
   }
 );
 
-const miniFretboard = new MiniFretboardCard(document.getElementById("minifret-pane"));
+const miniFretboard = new MiniFretboardCard(document.getElementById("minifret-pane"), {
+  onToggleExpand3D() {
+    tabViewer.toggle3DView();
+  },
+});
 
 const videoPlayer = new SyncVideoPlayer(document.getElementById("video-pane"), {
   onTimeUpdate(sec, isPlaying) {
     tabViewer.syncWithVideoTime(sec, isPlaying);
-    miniFretboard.updateTime(sec);
+    miniFretboard.updateTime(sec, isPlaying);
   },
   onPlayState(isPlaying) {
     tabViewer.onVideoPlayState(isPlaying);
+    miniFretboard.updateTime(tabViewer.currentTime, isPlaying);
   },
   onDurationReady(dur) {
     tabViewer.setDuration?.(dur);
@@ -91,14 +100,22 @@ const tabViewer = new SyncTabViewer(document.getElementById("tab-pane"), {
   },
   onSeekVideo(sec) {
     videoPlayer.seekTo(sec, false);
-    tabViewer.syncWithVideoTime(sec, !videoPlayer.isPaused());
-    miniFretboard.updateTime(sec);
+    const playing = !videoPlayer.isPaused();
+    tabViewer.syncWithVideoTime(sec, playing);
+    miniFretboard.updateTime(sec, playing);
   },
   onSpeedChange(rate) {
     videoPlayer.setPlaybackRate(rate);
   },
   onSelectNote(note) {
     miniFretboard.setSelectedNote(note);
+  },
+  onViewModeChange(mode) {
+    miniFretboard.setMainViewMode(mode);
+  },
+  onWoodChange(wood) {
+    miniFretboard.setWoodTheme(wood);
+    settingsManager.setNeckWood(wood);
   },
   async onPatchNote(noteId, patch) {
     if (!state.sessionId) return;

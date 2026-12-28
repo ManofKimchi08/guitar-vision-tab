@@ -1,3 +1,5 @@
+import { Fretboard3DHandGL, resolveHandFrameData } from "./Fretboard3DHand.js?v=2.5";
+
 const TICKS_PER_QUARTER = 960;
 const STRING_LABELS = ["1e", "2B", "3G", "4D", "5A", "6E"];
 const FINGER_COLORS = {
@@ -66,7 +68,11 @@ export class SyncTabViewer {
     this.bpm = 120;
     this.totalDuration = 8.0;
     this.sessionId = null;
-    this.viewMode = "stream"; // "stream" | "pan" | "alphatab"
+    this.viewMode = "stream"; // "stream" | "pan" | "alphatab" | "3d"
+    this.lastScoreViewMode = "stream";
+    this.hudMode3D = "detailed"; // "detailed" | "compact" | "off"
+    this.showMiniRibbon = true;
+    this.ribbonHitTargets = [];
     this.currentTime = 0;
     this.isPlaying = false;
     this.speed = 1.0;
@@ -88,6 +94,7 @@ export class SyncTabViewer {
             <button class="seg-btn active" data-view="stream">가로 흐름 (고정 기준선)</button>
             <button class="seg-btn" data-view="pan">가로 커서 패닝</button>
             <button class="seg-btn" data-view="alphatab">전체 마디 한눈에</button>
+            <button class="seg-btn" data-view="3d">🧊 3D 손·지판</button>
           </div>
           <span id="song-meta-badge" class="meta-pill">120 BPM · 4/4</span>
         </div>
@@ -104,6 +111,58 @@ export class SyncTabViewer {
       <div id="score-stage-box" class="score-stage-box">
         <canvas id="horiz-tab-canvas"></canvas>
         <div id="alphatab-surface" class="tab-scroll-box hidden"></div>
+
+        <!-- 3D Opaque Realistic-Skin Hand & Fretboard Stage -->
+        <div id="hand3d-stage-wrap" class="hand3d-stage-wrap hidden">
+          <div class="hand3d-top-bar">
+            <div class="hand3d-bar-group">
+              <div class="hand3d-capsule">
+                <button type="button" class="hand3d-cam-btn" data-cam="2d">2D</button>
+                <button type="button" class="hand3d-cam-btn" data-cam="player">연주자 28°</button>
+                <button type="button" class="hand3d-cam-btn active" data-cam="studio">3D Studio</button>
+                <button type="button" class="hand3d-cam-btn" data-cam="deep">측면 56°</button>
+                <span class="hand3d-sep"></span>
+                <button type="button" class="hand3d-icon-btn" id="main-3d-zoom-out" title="축소">−</button>
+                <span id="main-3d-zoom-val" class="hand3d-zoom-val">100%</span>
+                <button type="button" class="hand3d-icon-btn" id="main-3d-zoom-in" title="확대">+</button>
+                <button type="button" class="hand3d-icon-btn" id="main-3d-cam-reset" title="시점 초기화">↺</button>
+              </div>
+              <span id="main-3d-cam-readout" class="hand3d-readout">PITCH 40° · YAW +10°</span>
+            </div>
+
+            <div class="hand3d-bar-group">
+              <div class="hand3d-capsule">
+                <button type="button" class="hand3d-wood-btn active" data-wood="ebony">Ebony</button>
+                <button type="button" class="hand3d-wood-btn" data-wood="maple">Maple</button>
+              </div>
+              <button type="button" class="hand3d-pill-btn sky" id="btn-3d-hud-mode" title="상세 / 간결 / OFF 전환">라벨: 상세</button>
+              <button type="button" class="hand3d-pill-btn green" id="btn-3d-mini-ribbon">미니 타브 ON</button>
+            </div>
+          </div>
+
+          <div class="hand3d-viewport">
+            <canvas id="main-fb3d-gl" class="gvt-gl-stage"></canvas>
+            <canvas id="main-fb3d-hud" class="gvt-hud-layer"></canvas>
+            <div id="main-gl-fallback" class="gl-fallback-msg hidden">
+              이 브라우저는 WebGL2를 지원하지 않아 3D 손·지판을 표시할 수 없습니다. 우측 2D 미니 지판이나 최신 크롬/엣지를 이용해 주세요.
+            </div>
+            <div class="hand3d-drag-hint">드래그: 3D 회전 · 휠: 줌 · Shift+드래그: 이동</div>
+          </div>
+
+          <div id="mini-tab-ribbon" class="mini-tab-ribbon">
+            <div class="ribbon-meta">
+              <div class="ribbon-meta-top">
+                <span id="ribbon-chord-badge" class="badge badge-sky">-</span>
+                <span id="ribbon-barre-badge" class="badge badge-warn hidden">바레</span>
+                <span id="ribbon-pos-text" class="ribbon-pos-text">1~4F</span>
+              </div>
+              <div id="ribbon-notes-summary" class="ribbon-notes-summary">-</div>
+            </div>
+            <div class="ribbon-canvas-wrap">
+              <canvas id="mini-tab-ribbon-canvas"></canvas>
+            </div>
+          </div>
+        </div>
 
         <!-- Top-Right Inferred Stepper Pill -->
         <div id="inferred-stepper-pill" class="inferred-stepper-pill">
@@ -173,11 +232,38 @@ export class SyncTabViewer {
     this.canvas = this.root.querySelector("#horiz-tab-canvas");
     this.ctx = this.canvas.getContext("2d");
     this.surface = this.root.querySelector("#alphatab-surface");
+    this.hand3dWrap = this.root.querySelector("#hand3d-stage-wrap");
+    this.ribbonEl = this.root.querySelector("#mini-tab-ribbon");
+    this.ribbonCanvas = this.root.querySelector("#mini-tab-ribbon-canvas");
+    this.ribbonCtx = this.ribbonCanvas.getContext("2d");
     this.slider = this.root.querySelector("#timeline-slider");
     this.contextPill = this.root.querySelector("#context-edit-pill");
 
+    this.main3D = new Fretboard3DHandGL(
+      this.root.querySelector("#main-fb3d-gl"),
+      this.root.querySelector("#main-fb3d-hud"),
+      {
+        tiltDeg: 40,
+        yawDeg: 10,
+        zoom: 1.02,
+        compact: false,
+        hudMode: this.hudMode3D,
+        wood: "ebony",
+        onCameraChange: (cam) => {
+          const ro = this.root.querySelector("#main-3d-cam-readout");
+          if (ro) ro.textContent = `PITCH ${cam.tiltDeg}° · YAW ${cam.yawDeg >= 0 ? "+" : ""}${cam.yawDeg}°`;
+          const zv = this.root.querySelector("#main-3d-zoom-val");
+          if (zv) zv.textContent = `${Math.round(cam.zoom * 100)}%`;
+        },
+      }
+    );
+    if (!this.main3D.ready) {
+      this.root.querySelector("#main-gl-fallback")?.classList.remove("hidden");
+    }
+
     this._initAlphaTab();
     this._bindControls();
+    this._bind3DControls();
 
     this.ro = new ResizeObserver(() => this.resizeCanvas());
     this.ro.observe(this.stageBox);
@@ -327,15 +413,111 @@ export class SyncTabViewer {
     });
   }
 
+  _bind3DControls() {
+    this.root.querySelectorAll(".hand3d-cam-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.root.querySelectorAll(".hand3d-cam-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        this.main3D?.setCameraPreset(btn.getAttribute("data-cam"));
+      });
+    });
+
+    this.root.querySelector("#main-3d-zoom-out")?.addEventListener("click", () => {
+      this.main3D?.adjustZoom(-0.12);
+    });
+    this.root.querySelector("#main-3d-zoom-in")?.addEventListener("click", () => {
+      this.main3D?.adjustZoom(0.12);
+    });
+    this.root.querySelector("#main-3d-cam-reset")?.addEventListener("click", () => {
+      this.root.querySelectorAll(".hand3d-cam-btn").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-cam") === "studio");
+      });
+      this.main3D?.setCameraPreset("studio");
+    });
+
+    this.root.querySelectorAll(".hand3d-wood-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.setWoodTheme(btn.getAttribute("data-wood"), true);
+      });
+    });
+
+    const hudCycle = ["detailed", "compact", "off"];
+    const hudLabels = { detailed: "라벨: 상세", compact: "라벨: 간결", off: "라벨: OFF" };
+    this.root.querySelector("#btn-3d-hud-mode")?.addEventListener("click", (e) => {
+      const next = hudCycle[(hudCycle.indexOf(this.hudMode3D) + 1) % hudCycle.length];
+      this.hudMode3D = next;
+      if (this.main3D) this.main3D.hudMode = next;
+      e.currentTarget.textContent = hudLabels[next];
+      if (this.viewMode === "3d") this.render3DStage();
+    });
+
+    this.root.querySelector("#btn-3d-mini-ribbon")?.addEventListener("click", (e) => {
+      this.showMiniRibbon = !this.showMiniRibbon;
+      this.ribbonEl?.classList.toggle("hidden", !this.showMiniRibbon);
+      this.stageBox.classList.toggle("no-ribbon", !this.showMiniRibbon);
+      e.currentTarget.textContent = this.showMiniRibbon ? "미니 타브 ON" : "미니 타브 OFF";
+      e.currentTarget.classList.toggle("green", this.showMiniRibbon);
+      if (this.viewMode === "3d") this.render3DStage();
+    });
+
+    this.ribbonCanvas?.addEventListener("click", (e) => {
+      if (!this.result) return;
+      const rect = this.ribbonCanvas.getBoundingClientRect();
+      const cx = e.clientX - rect.left;
+      const cy = e.clientY - rect.top;
+      const hit = this.ribbonHitTargets.find((t) => Math.hypot(cx - t.x, cy - t.y) <= t.r);
+      if (hit) {
+        this.selectedNoteId = hit.note.id;
+        this._playPluck(hit.note.string, hit.note.fret, 0.4);
+        this._updateContextPill();
+        this.callbacks.onSelectNote?.(hit.note);
+        this.callbacks.onSeekVideo?.(hit.note.time_sec);
+        this.render3DStage();
+        return;
+      }
+      const padL = 22;
+      const padR = 12;
+      if (cx > padL) {
+        const frac = (cx - padL) / Math.max(40, rect.width - padL - padR);
+        const targetSec = Math.max(0, Math.min(this.totalDuration, this.currentTime - 1.2 + frac * 6.0));
+        this.selectedNoteId = null;
+        this._updateContextPill();
+        this.callbacks.onSelectNote?.(null);
+        this.callbacks.onSeekVideo?.(targetSec);
+      }
+    });
+  }
+
+  setWoodTheme(wood, notify = false) {
+    const clean = wood === "maple" ? "maple" : "ebony";
+    if (this.main3D) this.main3D.wood = clean;
+    this.root.querySelectorAll(".hand3d-wood-btn").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-wood") === clean);
+    });
+    if (this.viewMode === "3d") this.render3DStage();
+    if (notify) this.callbacks.onWoodChange?.(clean);
+  }
+
+  toggle3DView() {
+    this.setViewMode(this.viewMode === "3d" ? this.lastScoreViewMode : "3d");
+  }
+
   setViewMode(mode) {
+    if (mode !== "3d") {
+      this.lastScoreViewMode = mode;
+    }
     this.viewMode = mode;
     this.root.querySelectorAll("[data-view]").forEach((b) => {
       b.classList.toggle("active", b.getAttribute("data-view") === mode);
     });
 
     const isAlphaTab = mode === "alphatab";
-    this.canvas.classList.toggle("hidden", isAlphaTab);
+    const is3D = mode === "3d";
+    this.stageBox.classList.toggle("mode-3d", is3D);
+    this.stageBox.classList.toggle("no-ribbon", !this.showMiniRibbon);
+    this.canvas.classList.toggle("hidden", isAlphaTab || is3D);
     this.surface.classList.toggle("hidden", !isAlphaTab);
+    this.hand3dWrap.classList.toggle("hidden", !is3D);
     this.root.querySelector("#inferred-stepper-pill").classList.toggle("hidden", isAlphaTab);
     if (isAlphaTab) {
       this.contextPill.classList.add("hidden");
@@ -344,10 +526,14 @@ export class SyncTabViewer {
       } catch {
         // ignore if score not yet loaded
       }
+    } else if (is3D) {
+      this._updateContextPill();
+      this.render3DStage();
     } else {
       this._updateContextPill();
       this.resizeCanvas();
     }
+    this.callbacks.onViewModeChange?.(mode);
   }
 
   setDuration(dur) {
@@ -385,10 +571,24 @@ export class SyncTabViewer {
     this.root.querySelector("#song-meta-badge").textContent =
       `${Math.round(this.bpm)} BPM · 4/4 · ${gLbl}${tuningTxt}${capoTxt}`;
 
+    const maxFret = (result.notes || []).reduce((mx, n) => Math.max(mx, n.fret || 0), 15);
+    if (this.main3D) {
+      this.main3D.setMaxFrets(Math.max(17, Math.min(24, maxFret + 1)));
+      const nextLeft = Boolean(result.left_handed);
+      if (this.main3D.leftHand !== nextLeft) {
+        this.main3D.leftHand = nextLeft;
+        this.main3D.yawDeg = Math.abs(this.main3D.yawDeg) * (nextLeft ? -1 : 1);
+      }
+    }
+
     this._updateInferredCounter();
     this._updateContextPill();
     this._updateTimeReadout();
-    this.drawHorizontalCanvas();
+    if (this.viewMode === "3d") {
+      this.render3DStage();
+    } else {
+      this.drawHorizontalCanvas();
+    }
 
     if (reloadAlphaTab) {
       await this._loadAlphaTabGp5(sessionId);
@@ -421,7 +621,8 @@ export class SyncTabViewer {
     this._updateContextPill();
     this.callbacks.onSelectNote?.(target);
     this.callbacks.onSeekVideo?.(target.time_sec);
-    this.drawHorizontalCanvas();
+    if (this.viewMode === "3d") this.render3DStage();
+    else this.drawHorizontalCanvas();
   }
 
   _updateContextPill() {
@@ -620,6 +821,8 @@ export class SyncTabViewer {
 
     if (this.viewMode === "alphatab" && this.api) {
       this.api.tickPosition = this.secToTick(this.currentTime);
+    } else if (this.viewMode === "3d") {
+      this.render3DStage();
     } else {
       this.drawHorizontalCanvas();
     }
@@ -634,7 +837,113 @@ export class SyncTabViewer {
       if (isPlaying) this.api.play();
       else this.api.pause();
     }
-    this.drawHorizontalCanvas();
+    if (this.viewMode === "3d") {
+      this.render3DStage();
+    } else {
+      this.drawHorizontalCanvas();
+    }
+  }
+
+  render3DStage() {
+    if (this.viewMode !== "3d" || !this.main3D) return;
+    const selectedNote = (this.result?.notes || []).find((n) => n.id === this.selectedNoteId) || null;
+    const frame = resolveHandFrameData(this.result, this.currentTime, selectedNote, this.isPlaying);
+    const info = this.main3D.render(frame) || { minDispF: 1, maxDispF: 4, barreInfo: null };
+
+    const activeNotes = frame.activeNotes || [];
+    const activeChord = (this.result?.chords_timeline || []).find(
+      (c) => this.currentTime >= c.time_sec && this.currentTime <= c.time_sec + Math.max(0.4, c.duration_sec)
+    );
+    const chordTxt =
+      activeChord?.chord_name ||
+      activeNotes.find((n) => n.chord_name)?.chord_name ||
+      activeNotes[0]?.note_name ||
+      "-";
+    const posTxt = `${info.minDispF}~${info.maxDispF}F`;
+
+    const cBadge = this.root.querySelector("#ribbon-chord-badge");
+    const bBadge = this.root.querySelector("#ribbon-barre-badge");
+    const pTxt = this.root.querySelector("#ribbon-pos-text");
+    const sTxt = this.root.querySelector("#ribbon-notes-summary");
+    if (cBadge) cBadge.textContent = chordTxt;
+    if (bBadge) bBadge.classList.toggle("hidden", !info.barreInfo);
+    if (pTxt) pTxt.textContent = posTxt;
+    if (sTxt) {
+      sTxt.textContent =
+        activeNotes
+          .slice()
+          .sort((a, b) => b.string - a.string)
+          .map((n) => `${n.string}s:${n.fret}f`)
+          .join(" · ") || "-";
+    }
+
+    this._drawMiniTabRibbon(activeNotes);
+  }
+
+  _drawMiniTabRibbon(activeNotes) {
+    if (!this.showMiniRibbon || !this.ribbonCanvas) return;
+    const rect = this.ribbonCanvas.getBoundingClientRect();
+    if (rect.width < 40 || rect.height < 20) return;
+    const w = Math.floor(rect.width);
+    const h = Math.floor(rect.height);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (this.ribbonCanvas.width !== Math.floor(w * dpr) || this.ribbonCanvas.height !== Math.floor(h * dpr)) {
+      this.ribbonCanvas.width = Math.floor(w * dpr);
+      this.ribbonCanvas.height = Math.floor(h * dpr);
+    }
+    const ctx = this.ribbonCtx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.ribbonHitTargets = [];
+
+    ctx.fillStyle = "#060a12";
+    ctx.fillRect(0, 0, w, h);
+
+    const padL = 22;
+    const padR = 12;
+    const padT = 10;
+    const padB = 10;
+    const sy = (s) => padT + ((s - 1) / 5) * (h - padT - padB);
+    for (let s = 1; s <= 6; s++) {
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, sy(s));
+      ctx.lineTo(w - padR, sy(s));
+      ctx.stroke();
+    }
+
+    const tToX = (t) => padL + ((t - (this.currentTime - 1.2)) / 6.0) * (w - padL - padR);
+    const px = tToX(this.currentTime);
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, 4);
+    ctx.lineTo(px, h - 4);
+    ctx.stroke();
+
+    const activeIds = new Set((activeNotes || []).map((n) => n.id));
+    (this.result?.notes || []).forEach((n) => {
+      const x = tToX(n.time_sec);
+      if (x < padL - 10 || x > w - padR + 10) return;
+      const y = sy(n.string);
+      const col = FINGER_COLORS[n.finger || 0] || "#38bdf8";
+      const isAct = activeIds.has(n.id);
+      const isSel = n.id === this.selectedNoteId;
+      ctx.fillStyle = isAct ? col : "rgba(15, 23, 42, 0.9)";
+      ctx.strokeStyle = isSel ? "#ffffff" : col;
+      ctx.lineWidth = isSel ? 2.2 : isAct ? 1.8 : 1.2;
+      ctx.beginPath();
+      ctx.arc(x, y, isAct || isSel ? 7.6 : 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isAct ? "#090d16" : col;
+      ctx.font = "800 9.5px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(n.fret), x, y + 0.5);
+      this.ribbonHitTargets.push({ x, y, r: 9.5, note: n });
+    });
+    ctx.textBaseline = "alphabetic";
   }
 
   _updateTimeReadout() {
@@ -652,7 +961,11 @@ export class SyncTabViewer {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this._logicalW = w;
     this._logicalH = h;
-    this.drawHorizontalCanvas();
+    if (this.viewMode === "3d") {
+      this.render3DStage();
+    } else {
+      this.drawHorizontalCanvas();
+    }
   }
 
   _getCoordMapper(w) {
@@ -682,7 +995,7 @@ export class SyncTabViewer {
   }
 
   drawHorizontalCanvas() {
-    if (this.viewMode === "alphatab") return;
+    if (this.viewMode === "alphatab" || this.viewMode === "3d") return;
     const w = this._logicalW || 800;
     const h = this._logicalH || 442;
     const ctx = this.ctx;

@@ -174,6 +174,7 @@ class VisionOverlayFrame(BaseModel):
     left_hand_landmarks: Optional[List[List[float]]] = None
     right_hand_landmarks: Optional[List[List[float]]] = None
     active_fret_window: Optional[Tuple[int, int]] = None
+    fret_offset: int = 0
     is_barre: bool = False
     detected_stroke: Literal["down", "up", "none"] = "none"
     visibility_mode: str = "full"

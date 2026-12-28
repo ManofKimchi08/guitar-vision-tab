@@ -66,6 +66,7 @@ const DEFAULT_SETTINGS = {
   device_mode: "auto",
   left_handed: false,
   use_demucs: false,
+  neck_wood: "ebony",
 };
 
 export class SettingsManager {
@@ -84,10 +85,26 @@ export class SettingsManager {
 
   getOptions() {
     return {
-      ...this.settings,
+      guitar_type: this.settings.guitar_type,
+      tuning: this.settings.tuning,
       custom_tuning_midi:
         this.settings.tuning === "custom" ? [...this.settings.custom_tuning_midi] : null,
+      capo: this.settings.capo,
+      device_mode: this.settings.device_mode,
+      left_handed: this.settings.left_handed,
+      use_demucs: this.settings.use_demucs,
     };
+  }
+
+  getDisplayOptions() {
+    return {
+      neck_wood: this.settings.neck_wood === "maple" ? "maple" : "ebony",
+      left_handed: Boolean(this.settings.left_handed),
+    };
+  }
+
+  setNeckWood(wood) {
+    this.settings.neck_wood = wood === "maple" ? "maple" : "ebony";
   }
 
   setBackingRecommended(flag) {
@@ -207,12 +224,21 @@ export class SettingsManager {
             <span class="field-desc">넥이 오른쪽을 향하는 왼손잡이 기타리스트 영상일 때 활성화</span>
           </div>
 
-          <div class="setting-field setting-field-wide">
+          <div class="setting-field">
             <div class="setting-toggle-row">
               <label for="set-demucs">Demucs 반주 분리</label>
               <input type="checkbox" id="set-demucs" ${this.settings.use_demucs ? "checked" : ""} />
             </div>
             <span class="field-desc">드럼·베이스·보컬이 섞인 커버 영상에서 기타 소리만 추출</span>
+          </div>
+
+          <div class="setting-field">
+            <label for="set-neck-wood">3D 지판 목재 테마</label>
+            <span class="field-desc">3D 손·지판 화면에 적용할 기본 지판 재질</span>
+            <select id="set-neck-wood">
+              <option value="ebony" ${this.settings.neck_wood !== "maple" ? "selected" : ""}>Ebony (다크 에보니)</option>
+              <option value="maple" ${this.settings.neck_wood === "maple" ? "selected" : ""}>Maple (밝은 메이플)</option>
+            </select>
           </div>
         </div>
 
@@ -261,6 +287,7 @@ export class SettingsManager {
       device_mode: this.modalRoot.querySelector("#set-device-mode").value,
       left_handed: this.modalRoot.querySelector("#set-left-handed").checked,
       use_demucs: this.modalRoot.querySelector("#set-demucs").checked,
+      neck_wood: this.modalRoot.querySelector("#set-neck-wood").value === "maple" ? "maple" : "ebony",
     });
 
     const close = () => this.modalRoot.classList.add("hidden");

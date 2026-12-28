@@ -279,21 +279,94 @@ export class SyncVideoPlayer {
       }
     }
 
-    ctx.lineWidth = 1.2;
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
-    for (const seg of best.fret_lines || []) {
-      ctx.beginPath();
-      ctx.moveTo(seg[0][0], seg[0][1]);
-      ctx.lineTo(seg[1][0], seg[1][1]);
-      ctx.stroke();
-    }
+    const s = Math.max(0.75, Math.min(3.2, w / 640));
+    const fretLines = best.fret_lines || [];
+    const fretOffset = Math.round(best.fret_offset || 0);
+
     ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    ctx.lineWidth = 1.1 * s;
     for (const seg of best.string_lines || []) {
       ctx.beginPath();
       ctx.moveTo(seg[0][0], seg[0][1]);
       ctx.lineTo(seg[1][0], seg[1][1]);
       ctx.stroke();
     }
+
+    for (let i = 0; i < fretLines.length; i++) {
+      const seg = fretLines[i];
+      const fNum = i + fretOffset;
+      const isNut = i === 0 && fretOffset === 0;
+      const isMult3 = fNum > 0 && fNum % 3 === 0;
+      ctx.strokeStyle = isNut
+        ? "rgba(248, 250, 252, 0.85)"
+        : isMult3
+        ? "rgba(56, 189, 248, 0.82)"
+        : "rgba(56, 189, 248, 0.42)";
+      ctx.lineWidth = (isNut ? 2.0 : isMult3 ? 1.6 : 1.1) * s;
+      ctx.beginPath();
+      ctx.moveTo(seg[0][0], seg[0][1]);
+      ctx.lineTo(seg[1][0], seg[1][1]);
+      ctx.stroke();
+    }
+
+    // Draw fret number badges ONLY for multiples of 3 (3, 6, 9, 12, 15, 18...)
+    const fontSize = Math.round(11.5 * s);
+    ctx.font = `800 ${fontSize}px ui-monospace, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const win = Array.isArray(best.active_fret_window) ? best.active_fret_window : null;
+    for (let k = 1; k < fretLines.length; k++) {
+      const fNum = k + fretOffset;
+      if (fNum <= 0 || fNum % 3 !== 0) continue;
+
+      const prev = fretLines[k - 1];
+      const curr = fretLines[k];
+      const m0x = (prev[0][0] + curr[0][0]) * 0.5;
+      const m0y = (prev[0][1] + curr[0][1]) * 0.5;
+      const m1x = (prev[1][0] + curr[1][0]) * 0.5;
+      const m1y = (prev[1][1] + curr[1][1]) * 0.5;
+
+      const cx = (m0x + m1x) * 0.5;
+      const cy = (m0y + m1y) * 0.5;
+      if (cx < 8 || cx > w - 8 || cy < 8 || cy > h - 8) continue;
+
+      const topIs0 = m0y <= m1y;
+      const topX = topIs0 ? m0x : m1x;
+      const topY = topIs0 ? m0y : m1y;
+      const botX = topIs0 ? m1x : m0x;
+      const botY = topIs0 ? m1y : m0y;
+
+      const dx = topX - botX;
+      const dy = topY - botY;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = dx / len;
+      const ny = dy / len;
+      const off = 13 * s;
+
+      let lx = topX + nx * off;
+      let ly = topY + ny * off;
+      if (ly < 14 * s || lx < 14 * s || lx > w - 14 * s) {
+        lx = botX - nx * off;
+        ly = botY - ny * off;
+      }
+
+      const inActive = Boolean(win && fNum >= win[0] && fNum <= win[1]);
+      const label = String(fNum);
+      const pillW = Math.max(20 * s, ctx.measureText(label).width + 9 * s);
+      const pillH = 16.5 * s;
+
+      ctx.fillStyle = "rgba(8, 13, 23, 0.86)";
+      ctx.strokeStyle = inActive ? "#fbbf24" : "rgba(56, 189, 248, 0.78)";
+      ctx.lineWidth = 1.2 * s;
+      ctx.beginPath();
+      ctx.roundRect(lx - pillW * 0.5, ly - pillH * 0.5, pillW, pillH, 5 * s);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = inActive ? "#fde047" : "#e0f2fe";
+      ctx.fillText(label, lx, ly + 0.5 * s);
+    }
+    ctx.textBaseline = "alphabetic";
 
     const drawHand = (pts, color) => {
       if (!pts) return;

@@ -712,6 +712,321 @@ input[type="text"].time-input {
   background: var(--panel-deep);
 }
 
+/* WebGL2 Opaque 3D Hand & Fretboard Stage */
+.score-stage-box.mode-3d .inferred-stepper-pill {
+  top: 48px;
+}
+
+.score-stage-box.mode-3d .context-edit-pill {
+  left: 12px;
+  bottom: 86px;
+}
+
+.score-stage-box.mode-3d.no-ribbon .context-edit-pill {
+  bottom: 10px;
+}
+
+.hand3d-stage-wrap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(circle at 50% 35%, #162033 0%, #090d16 78%);
+}
+
+.hand3d-top-bar {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px 0;
+  pointer-events: none;
+  font-size: 11.5px;
+}
+
+.hand3d-bar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.hand3d-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid rgba(51, 65, 85, 0.85);
+  background: rgba(2, 6, 23, 0.82);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.hand3d-cam-btn,
+.hand3d-wood-btn,
+.hand3d-icon-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hand3d-cam-btn:hover,
+.hand3d-wood-btn:hover,
+.hand3d-icon-btn:hover {
+  background: rgba(30, 41, 59, 0.9);
+  color: #ffffff;
+}
+
+.hand3d-cam-btn.active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+.hand3d-wood-btn.active {
+  background: rgba(71, 85, 105, 0.85);
+  color: #ffffff;
+}
+
+.hand3d-icon-btn {
+  padding: 3px 6px;
+}
+
+.hand3d-sep {
+  width: 1px;
+  height: 14px;
+  background: rgba(71, 85, 105, 0.7);
+  margin: 0 2px;
+}
+
+.hand3d-zoom-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: #e2e8f0;
+  min-width: 36px;
+  text-align: center;
+}
+
+.hand3d-readout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(51, 65, 85, 0.75);
+  background: rgba(2, 6, 23, 0.72);
+  color: #7dd3fc;
+}
+
+@media (max-width: 1260px) {
+  .hand3d-readout { display: none; }
+}
+
+.hand3d-pill-btn {
+  border: 1px solid rgba(71, 85, 105, 0.75);
+  background: rgba(15, 23, 42, 0.82);
+  color: #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+}
+
+.hand3d-pill-btn.sky {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+
+.hand3d-pill-btn.green {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.hand3d-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.gvt-gl-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+.gvt-gl-stage:active {
+  cursor: grabbing;
+}
+
+.gvt-hud-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.gl-fallback-msg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  text-align: center;
+  background: rgba(9, 13, 22, 0.94);
+  color: #e2e8f0;
+  font-size: 13px;
+}
+
+.hand3d-drag-hint {
+  position: absolute;
+  left: 12px;
+  top: 6px;
+  pointer-events: none;
+  font-size: 11px;
+  color: rgba(203, 213, 225, 0.7);
+}
+
+.mini-tab-ribbon {
+  position: relative;
+  z-index: 12;
+  flex-shrink: 0;
+  height: 76px;
+  border-top: 1px solid #1e293b;
+  background: rgba(6, 10, 18, 0.94);
+  padding: 6px 11px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  backdrop-filter: blur(8px);
+}
+
+.ribbon-meta {
+  flex-shrink: 0;
+  width: 162px;
+  padding-right: 10px;
+  border-right: 1px solid #1e293b;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ribbon-meta-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ribbon-pos-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.ribbon-notes-summary {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ribbon-canvas-wrap {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+#mini-tab-ribbon-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: pointer;
+}
+
+/* Right Auxiliary Mini 3D Hand Card */
+.mini-mode-seg .seg-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.mini-3d-wrap {
+  position: relative;
+  width: 100%;
+  height: 194px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 40%, #162033 0%, #090d16 80%);
+}
+
+.mini-cam-bar {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 5;
+  display: inline-flex;
+  gap: 4px;
+}
+
+.mini-cam-chip {
+  border: 1px solid rgba(51, 65, 85, 0.85);
+  background: rgba(15, 23, 42, 0.82);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.mini-cam-chip:hover {
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+.mini-cam-chip.active {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+}
+
+.mini-3d-hint {
+  position: absolute;
+  left: 8px;
+  bottom: 5px;
+  z-index: 4;
+  pointer-events: none;
+  font-size: 10.5px;
+  color: rgba(203, 213, 225, 0.72);
+}
+
 .minifret-legend {
   display: flex;
   flex-wrap: wrap;
@@ -928,6 +1243,6 @@ input[type="text"].time-input {
   }
   .studio-grid { display: block; }
   .score-stage-box { height: auto; border: none; overflow: visible; }
-  #horiz-tab-canvas { display: none !important; }
+  #horiz-tab-canvas, .hand3d-stage-wrap { display: none !important; }
   #alphatab-surface { display: block !important; height: auto; overflow: visible; }
 }

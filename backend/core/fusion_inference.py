@@ -285,6 +285,8 @@ def _apply_shot_fret_shift(
         obs = observations[idx]
         if mark_calibrated:
             obs["_calibrated"] = True
+        if idx < len(overlays):
+            overlays[idx].fret_offset = int(round(overlays[idx].fret_offset + delta))
         if not obs.get("fretting_fingers"):
             continue
         new_frets: List[int] = []
