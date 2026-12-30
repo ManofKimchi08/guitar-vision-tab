@@ -104,6 +104,26 @@ flowchart LR
 
 ---
 
+## 시스템 요구 사항 (최소 사양 및 권장 사양)
+
+| 항목 | 최소 사양 (CPU 전용 구동 가능) | 권장 사양 (쾌적한 실사용 · 반주 분리 포함) |
+| --- | --- | --- |
+| **운영체제** | Windows 10 / 11 (64-bit) | Windows 10 / 11 (64-bit) |
+| **CPU** | 4코어 8스레드 이상 (Intel i5 10세대 / Ryzen 5 3600 급) | **6~8코어 이상** (Intel i5 12세대+ / Ryzen 5 5600X+) |
+| **RAM** | **8 GB** *(Demucs 반주 분리 미사용 시)* | **16 GB 이상** *(Demucs 반주 분리 및 긴 영상 분석 시 안정적)* |
+| **그래픽카드 (GPU)** | 내장 그래픽 (Intel UHD / Iris Xe, AMD Radeon Graphics — WebGL2 지원) | **NVIDIA RTX 3050 / GTX 1660 이상 (VRAM 4~6 GB+)**<br>*(AMD/Intel 외장 GPU는 DirectML 가속 지원)* |
+| **저장공간** | SSD 여유 공간 **10 GB 이상** | NVMe SSD 여유 공간 **15~20 GB 이상** |
+| **브라우저** | Chrome / Edge 최신 버전 (WebGL2 필수) | Chrome / Edge 최신 버전 (하드웨어 가속 ON) |
+
+> **용량 참고:** PyTorch CUDA + Ultralytics + Demucs 등 가상환경 패키지 설치 자체가 약 **6~7 GB**, 비전/오디오 모델 가중치가 약 **200 MB**를 차지합니다.
+
+### 기능별 부하 및 체감 속도 (1분 분량 영상 기준)
+- **일반 솔로 기타 채보 (`Demucs 반주 분리 OFF`):** YOLO 지판 모델이 경량(Nano 급, 추론 시 VRAM **1 GB 미만**, 파인튜닝 시에도 실측 **약 0.82 GB VRAM**)이라 사양이 높지 않습니다. NVIDIA GPU에서는 약 **15~35초**, CPU 전용 환경에서는 약 **1~2분** 내외로 분석됩니다.
+- **`Demucs 반주 분리 ON` (드럼·베이스 MR이 섞인 원곡):** 전체 파이프라인 중 가장 무거운 작업입니다. VRAM 4 GB+ NVIDIA GPU에서는 수십 초 내 분리되지만, CPU 전용(RAM 8 GB 이하)에서는 3~5분 이상 소요되거나 메모리가 부족할 수 있어 **RAM 16 GB + NVIDIA GPU(VRAM 4 GB+)** 조합을 권장합니다.
+- **3D 손·지판 뷰어 (WebGL2):** 폴리곤 수가 최적화되어 있어 최근 4~5년 내 노트북 내장 그래픽(Iris Xe / Radeon 680M 등)에서도 60fps로 동작하며 외장 GPU에서는 부하가 거의 없습니다.
+
+---
+
 ## 처음 설치하기 (Windows)
 > 사전 요구 사항: Python 3.11+ 및 `ffmpeg` (`PATH` 등록)
 
