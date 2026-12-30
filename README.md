@@ -32,6 +32,8 @@
 | **슬롯형 헤드스톡 클래식 (`malbrook`)** | `acoustic` / `ebony` | 슬롯형 헤드스톡 튜닝 롤러 100% 배제, 실제 뼈 너트~사운드홀 직전 클리핑 | [showcase_v2_classical_malbrook_ccby3.mp4](docs/showcases/showcase_v2_classical_malbrook_ccby3.mp4) (`4.21 MB`) |
 
 > **쇼케이스 타임라인 (`18.0s` 공통):** `0~3s` 분석 설정·사전 진단·진행률 → `3~5s` 가로 흐름(고정 기준선) 악보 → `5~8.5s` `🔍 기타 확대` 토글 ON → `8.5~11.5s` 좌측 `🧊 3D 손·지판` (`Studio 40°` → `연주자 28°`) → `11.5~14.5s` `측면 56°` 입체 시점 → `14.5~18s` 가로 커서 패닝 & `AlphaTab` 전체 마디 뷰
+>
+> 시연 영상의 저작자·원본 링크·라이선스·2차 변경 고지 및 비보증 안내(TASL)는 문서 하단 [오픈소스 모델 및 시연 영상 출처](#오픈소스-모델-및-시연-영상-출처-credits--licenses)에 명시되어 있습니다.
 
 ### 4. 지판 경계 정합 & 3D 기타 모델링 정밀 비교 이미지
 
@@ -174,9 +176,34 @@ guitar-vision-tab/
 ---
 
 ## 오픈소스 모델 및 시연 영상 출처 (Credits & Licenses)
-- **YOLO 기타/지판 사전학습 가중치:** [MaksymMaryniuk/Guitar-Analyzer](https://github.com/MaksymMaryniuk/Guitar-Analyzer) (`MIT License` — `Guitar-Detection.pt`, `Neck-Keypoints.pt`, `Neck-OBB.pt`)
+
+### 오픈소스 모델 및 라이브러리
+- **YOLO 기타/지판 사전학습 가중치:** [MaksymMaryniuk/Guitar-Analyzer](https://github.com/MaksymMaryniuk/Guitar-Analyzer) ([MIT License](https://github.com/MaksymMaryniuk/Guitar-Analyzer/blob/master/LICENSE) — `Guitar-Detection.pt`, `Neck-Keypoints.pt`, `Neck-OBB.pt`)
 - **멀티모달/오디오/표기 오픈소스:** `CLIPSeg (Xenova/clipseg-rd64-refined)`, `MediaPipe Hand/Pose Landmarker`, `Spotify Basic Pitch`, `Meta Demucs`, `AlphaTab`
-- **시연 영상 원본 (Wikimedia Commons):**
-  - `Sharon Isbin - Isaac Albéniz's Asturias` (`Public Domain`, PD-USGov + PD-old-100)
-  - `FAST GUITAR SOLO` (`CC BY 4.0`)
-  - `Madame Sidney Pratten's Guitar` (`CC BY 3.0`)
+
+### 시연 영상 출처 · 라이선스 · 변경 고지 (TASL)
+
+본 저장소의 `docs/showcases/`에 포함된 시연 영상·GIF·검증 이미지는 아래의 퍼블릭 도메인 및 크리에이티브 커먼즈(CC BY 3.0 / 4.0) 원본 자료를 기반으로 제작되었습니다.
+
+1. **`20091104 Sharon Isbin - Isaac Albéniz's Asturias.ogv`**
+   - **사용 파일:** `showcase_v2_acoustic_asturias_pd.mp4`, `compare_v1_vs_v2_asturias.mp4`, `preview_compare_asturias.gif`
+   - **저작자 / 연주 / 원곡:** 영상 촬영 White House (미국 연방정부 공식 기록물) · 연주 Sharon Isbin · 작곡 Isaac Albéniz (1860–1909) · 기타 편곡 Francisco Tárrega (1852–1909)
+   - **원본 출처:** https://commons.wikimedia.org/wiki/File:20091104_Sharon_Isbin_-_Isaac_Alb%C3%A9niz%27s_Asturias.ogv
+   - **라이선스:** **Public Domain** (`PD-USGov` 미국 연방정부 저작물 17 U.S.C. § 105 + `PD-old-100` 원곡·편곡 사후 100년 경과)
+   - **변경 사항 (Modification Notice):** 원본 영상에서 15초 구간(`312s~327s`)을 발췌하고, `GuitarVisionTab` 스튜디오 UI 화면, AI 지판 격자·양손 관절 추적 오버레이 및 전후 비교 레이아웃을 합성함.
+
+2. **`Madame Sidney Pratten's Guitar.webm`** (수록곡: *Malbrook Fantasy*)
+   - **사용 파일:** `showcase_v2_classical_malbrook_ccby3.mp4`, `yolo_pose_boundary_before_after.png`
+   - **저작자 / 연주 / 원곡:** **St Cecilia's Hall: all things musical instruments** (St Cecilia's Hall: Concert Room & Music Museum, University of Edinburgh) · 연주 Tim Beattie · 작곡 Catharina Josepha Pratten / Madame Sidney Pratten (1824–1895, 원곡 Public Domain)
+   - **원본 출처:** [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Madame_Sidney_Pratten%27s_Guitar.webm) / [원본 YouTube](https://www.youtube.com/watch?v=ly5EgGnOkGk)
+   - **라이선스:** [Creative Commons Attribution 3.0 Unported (CC BY 3.0)](https://creativecommons.org/licenses/by/3.0/)
+   - **변경 사항 (Modification Notice):** 원본 영상에서 15초 구간(`9s~24s`)을 발췌하여 리사이즈하고, `GuitarVisionTab` 스튜디오 UI 캡처 및 AI 지판 격자·양손 관절 추적 오버레이를 합성한 2차적 저작물임.
+
+3. **`FAST GUITAR SOLO.webm`**
+   - **사용 파일:** `showcase_v2_electric_solo_ccby4.mp4`, `compare_v1_vs_v2_electric_solo.mp4`, `preview_compare_electric_solo.gif`, `yolo_pose_boundary_before_after.png`
+   - **저작자:** **Guitinst72** (Wikimedia Commons `User:Guitinst72`)
+   - **원본 출처:** [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:FAST_GUITAR_SOLO.webm)
+   - **라이선스:** [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
+   - **변경 사항 (Modification Notice):** 원본 영상에서 15초 구간(`36s~51s`)을 발췌하여 리사이즈하고, `GuitarVisionTab` 스튜디오 UI 캡처, AI 지판 격자·양손 관절 추적 오버레이 및 전후 비교 분할 화면을 합성한 2차적 저작물임.
+
+> **비보증 및 권리 고지 (Non-Endorsement & Rights Notice):** 위 시연 영상에 등장하는 어떠한 연주자·기관·원저작자도 본 소프트웨어(`GuitarVisionTab`)를 보증·후원·추천(Endorse)하지 않습니다. 모든 시연 자료는 오픈소스 기술 시연 및 알고리즘 정확도 검증 목적으로만 사용되었습니다. 혹시 제3자 권리(예: 배경 반주 등)와 관련된 문의 또는 삭제 요청이 있을 경우 GitHub Issue를 통해 알려주시면 즉시 확인 후 조치하겠습니다.
