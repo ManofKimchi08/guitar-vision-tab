@@ -1,15 +1,16 @@
-import { renderSourceInput } from "./SourceInput.js?v=2.5";
-import { SettingsManager } from "./SettingsModal.js?v=2.5";
-import { showDiagnosticModal } from "./DiagnosticModal.js?v=2.5";
-import { SyncVideoPlayer } from "./SyncVideoPlayer.js?v=2.5";
-import { SyncTabViewer } from "./SyncTabViewer.js?v=2.5";
-import { MiniFretboardCard } from "./MiniFretboard.js?v=2.5";
+import { renderSourceInput } from "./SourceInput.js?v=3.0";
+import { SettingsManager } from "./SettingsModal.js?v=3.0";
+import { showDiagnosticModal } from "./DiagnosticModal.js?v=3.0";
+import { SyncVideoPlayer } from "./SyncVideoPlayer.js?v=3.0";
+import { SyncTabViewer } from "./SyncTabViewer.js?v=3.0";
+import { MiniFretboardCard } from "./MiniFretboard.js?v=3.0";
 
 const state = {
   sessionId: null,
   preflight: null,
   result: null,
   manualQuad: null,
+  manualQuadTimeSec: 0,
 };
 
 const progressPanel = document.getElementById("progress-panel");
@@ -53,6 +54,7 @@ const settingsManager = new SettingsManager(
     async onSave(newSettings, shouldReanalyze) {
       const disp = settingsManager.getDisplayOptions();
       tabViewer.setWoodTheme(disp.neck_wood);
+      tabViewer.setLeftHanded(disp.left_handed);
       miniFretboard.setWoodTheme(disp.neck_wood);
       miniFretboard.setLeftHanded(disp.left_handed);
       await refreshDevicePill(newSettings.device_mode);
@@ -88,8 +90,9 @@ const videoPlayer = new SyncVideoPlayer(document.getElementById("video-pane"), {
       onCalibrate: () => enterCalibrateWorkspace(),
     });
   },
-  onApplyManualQuad(quad) {
+  onApplyManualQuad(quad, anchorTimeSec = 0) {
     state.manualQuad = quad;
+    state.manualQuadTimeSec = Number(anchorTimeSec || 0);
     startTranscription();
   },
 });
@@ -146,6 +149,7 @@ function enterCalibrateWorkspace() {
 async function handleIngestResponse(ingestPromise) {
   try {
     state.manualQuad = null;
+    state.manualQuadTimeSec = 0;
     setProgress(true, "영상 수집 및 전처리 중...", 10);
     const resp = await ingestPromise;
     if (!resp.ok) {
@@ -195,6 +199,7 @@ async function startTranscription() {
   const payload = {
     ...opts,
     manual_quad: state.manualQuad,
+    manual_quad_time_sec: state.manualQuadTimeSec || 0,
   };
 
   setProgress(true, "분석 작업 대기 중...", 5);

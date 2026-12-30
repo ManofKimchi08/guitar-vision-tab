@@ -7,6 +7,9 @@ __pycache__/
 
 # Runtime user sessions, uploaded/downloaded videos, and generated exports
 backend/workspace/
+# Local calibration dataset & YOLO training runs (never commit user frames/weights)
+backend/data/
+runs/
 
 # Environment & OS files
 .env
@@ -14,3 +17,9 @@ backend/workspace/
 *.log
 .DS_Store
 Thumbs.db
+
+# Downloaded large ML vision weights (fetched reproducibly via scripts/setup_assets.py)
+backend/models/*.onnx
+backend/models/*.pt
+backend/models/clipseg_*
+backend/models/pose_landmarker_*.task

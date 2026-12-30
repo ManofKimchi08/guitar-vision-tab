@@ -21,6 +21,7 @@ from .models import (
 )
 from .vision_fretboard import build_grid_from_quad, detect_fretboard_frame
 from .vision_hands import HandTracker
+from .vision_neural import PoseArmTracker, get_neural_segmenter, get_yolo_fretboard_detector
 
 
 def quick_estimate_bass_tuning(audio_path: Path) -> Tuple[str, str, List[int]]:
@@ -148,6 +149,12 @@ def run_preflight_scan(
     demo_lm_data = json.loads(demo_lm_path.read_text(encoding="utf-8")) if demo_lm_path.exists() else None
 
     hand_tracker = HandTracker()
+    pose_tracker = PoseArmTracker()
+    neural_seg = get_neural_segmenter("cpu")
+    # 사전 진단 스캔에도 실제 기타 이미지 YOLO 지판 검출기를 연동해 일관된 가시성 판정 수행
+    yolo_det = get_yolo_fretboard_detector("auto")
+    cached_neural: Optional[dict] = None
+    last_neural_i = -999
     full_count = 0
     partial_count = 0
     lh_count = 0
@@ -163,7 +170,7 @@ def run_preflight_scan(
     best_preview_score = -1.0
 
     try:
-        for idx in sample_indices:
+        for s_loop_i, idx in enumerate(sample_indices):
             cap.set(cv2.CAP_PROP_POS_FRAMES, int(idx))
             ok, frame = cap.read()
             if not ok or frame is None:
@@ -175,11 +182,14 @@ def run_preflight_scan(
             hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
             hist = cv2.calcHist([hsv], [0, 1], None, [16, 16], [0, 180, 0, 256])
             cv2.normalize(hist, hist)
+            is_cut_pf = False
             if prev_hist is not None and prev_small is not None and prev_mean_g >= 18.0 and mean_g >= 18.0:
                 corr = float(cv2.compareHist(prev_hist, hist, cv2.HISTCMP_CORREL))
                 spatial_diff = float(np.mean(np.abs((small_g - mean_g) - (prev_small - prev_mean_g))))
                 if corr < 0.48 or spatial_diff > 24.0:
                     cut_count += 1
+                    is_cut_pf = True
+                    cached_neural = None
                     hand_tracker.reset_temporal_state()
             prev_hist = hist
             prev_small = small_g
@@ -190,32 +200,67 @@ def run_preflight_scan(
             if demo_lm_data:
                 demo_hint = min(demo_lm_data, key=lambda d: abs(d["time_sec"] - t_sec))
 
-            raw_hands = hand_tracker.detect_raw_hands(frame)
+            rich_hands = hand_tracker.detect_raw_hands_rich(frame)
+            pose_arms = pose_tracker.detect_arms(frame) if rich_hands else None
+            if neural_seg.ready and (cached_neural is None or is_cut_pf or (s_loop_i - last_neural_i) >= 4):
+                pre_roles_0 = hand_tracker.estimate_hand_roles_prior(
+                    frame, rich_hands, pose_arms=pose_arms, neural_seg=None, left_handed=left_handed
+                )
+                cached_neural = neural_seg.segment_guitar(
+                    frame,
+                    fretting_pt_xy=pre_roles_0["fretting_hand_xy"],
+                    picking_pt_xy=pre_roles_0["picking_hand_xy"],
+                )
+                last_neural_i = s_loop_i
+
+            role_prior = hand_tracker.estimate_hand_roles_prior(
+                frame, rich_hands, pose_arms=pose_arms, neural_seg=cached_neural, left_handed=left_handed
+            )
             h_img, w_img = frame.shape[:2]
-            hand_hint_ys: Optional[List[float]] = None
-            hand_hint_pts: Optional[List[List[Tuple[float, float]]]] = None
-            if raw_hands:
-                hand_hint_pts = [
-                    [(pts[lm_idx][0] * w_img, pts[lm_idx][1] * h_img) for lm_idx in (8, 12, 16, 20)]
-                    for pts in raw_hands
-                ]
-                hand_hint_ys = [
-                    pts[lm_idx][1] * h_img
-                    for pts in raw_hands
-                    for lm_idx in (8, 12, 16, 20)
-                ]
-            elif demo_hint and demo_hint.get("left_hand"):
+            hand_hint_ys = role_prior["hand_hint_ys"]
+            hand_hint_pts = role_prior["hand_hint_pts"]
+            if not rich_hands and demo_hint and demo_hint.get("left_hand"):
                 lh_demo = demo_hint["left_hand"]
                 hand_hint_pts = [[(lh_demo[lm_idx][0] * w_img, lh_demo[lm_idx][1] * h_img) for lm_idx in (8, 12, 16, 20)]]
                 hand_hint_ys = [lh_demo[lm_idx][1] * h_img for lm_idx in (8, 12, 16, 20)]
 
-            fb = detect_fretboard_frame(frame, hand_hint_ys=hand_hint_ys, hand_hint_pts=hand_hint_pts)
+            # MediaPipe 손 검출이 비어 있고 demo_landmarks 등 손 힌트 좌표만 존재하는 경우에도
+            # 운지 손 근접 게이트가 동작하도록 중앙값 좌표를 유효 운지 손 중심으로 전달한다.
+            eff_fretting_xy = role_prior["fretting_hand_xy"]
+            if eff_fretting_xy is None and hand_hint_pts and hand_hint_pts[0]:
+                pts0 = hand_hint_pts[0]
+                eff_fretting_xy = (
+                    float(np.median([p[0] for p in pts0])),
+                    float(np.median([p[1] for p in pts0])),
+                )
+
+            yolo_p = None
+            if yolo_det.ready:
+                yolo_p = yolo_det.detect_fretboard(
+                    frame,
+                    fretting_pt_xy=eff_fretting_xy,
+                    picking_pt_xy=role_prior["picking_hand_xy"],
+                )
+
+            fb = detect_fretboard_frame(
+                frame,
+                hand_hint_ys=hand_hint_ys,
+                hand_hint_pts=hand_hint_pts,
+                fretting_hand_xy=eff_fretting_xy,
+                picking_hand_xy=role_prior["picking_hand_xy"],
+                neural_prior=cached_neural,
+                yolo_prior=yolo_p,
+            )
             if fb["visibility"] == "full":
                 full_count += 1
             elif fb["visibility"] == "partial":
                 partial_count += 1
 
-            grid = build_grid_from_quad(fb["quad"]) if fb.get("quad") is not None else None
+            grid = (
+                build_grid_from_quad(fb["quad"], max_u_end=fb.get("max_u_end"))
+                if fb.get("quad") is not None
+                else None
+            )
             hands = hand_tracker.detect_frame(
                 frame,
                 fretboard_quad=fb.get("quad"),
@@ -223,7 +268,9 @@ def run_preflight_scan(
                 left_handed=left_handed,
                 is_partial=(fb["visibility"] == "partial" and not fb.get("partial_12tet", False)),
                 demo_hint=demo_hint,
-                precomputed_mp_hands=raw_hands,
+                precomputed_rich_hands=rich_hands,
+                pose_arms=pose_arms,
+                neural_seg=cached_neural,
                 locked_nut_on_right=bool(fb.get("nut_on_right", False)) if fb.get("quad") is not None else None,
             )
             has_lh = hands["left_hand"] is not None
@@ -249,6 +296,7 @@ def run_preflight_scan(
     finally:
         cap.release()
         hand_tracker.close()
+        pose_tracker.close()
 
     if best_preview_frame is not None:
         cv2.imwrite(str(preview_path), best_preview_frame)

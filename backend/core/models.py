@@ -173,6 +173,8 @@ class VisionOverlayFrame(BaseModel):
     string_lines: List[List[List[float]]] = Field(default_factory=list)
     left_hand_landmarks: Optional[List[List[float]]] = None
     right_hand_landmarks: Optional[List[List[float]]] = None
+    left_hand_finger_curls: Optional[List[float]] = None
+    fretboard_confidence: float = 0.0
     active_fret_window: Optional[Tuple[int, int]] = None
     fret_offset: int = 0
     is_barre: bool = False
@@ -189,6 +191,7 @@ class TranscriptionRequest(BaseModel):
     use_demucs: bool = False
     device_mode: Literal["auto", "gpu", "cpu"] = "auto"
     manual_quad: Optional[List[List[float]]] = None
+    manual_quad_time_sec: float = 0.0
     manual_ref_fret: int = Field(default=12, ge=3, le=20)
 
 

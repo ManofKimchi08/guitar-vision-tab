@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+import cv2
+import numpy as np
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -45,6 +50,8 @@ from ..core.preflight_scanner import run_preflight_scan
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 FRONTEND_DIR = ROOT_DIR / "frontend"
 VENDOR_DIR = FRONTEND_DIR / "vendor"
+# 사용자가 웹 UI의 '4점 보정' 기능으로 입력한 실제 프레임과 좌표를 축적하는 능동 학습 폴더
+USER_CALIBRATION_DIR = ROOT_DIR / "backend" / "data" / "user_calibration"
 
 app = FastAPI(title="GuitarVisionTab API", version="1.0.0")
 app.add_middleware(
@@ -169,6 +176,80 @@ def api_preflight(session_id: str, body: PreflightBody = PreflightBody()) -> Pre
     return run_preflight_scan(session_id, sdir, left_handed=body.left_handed)
 
 
+def _save_user_calibration_sample(
+    sdir: Path,
+    req: TranscriptionRequest,
+    guitar_type: Optional[str] = None,
+) -> Optional[Path]:
+    """사용자가 UI에서 입력한 `4점 보정` 좌표와 해당 시점 프레임을 능동 학습 폴더에 자동 저장한다.
+
+    저장 파일 (backend/data/user_calibration/<session_id>_<timestamp>.*):
+    - .jpg : `manual_quad_time_sec` 시점의 원본 비디오 프레임
+    - .json: `manual_quad`, `manual_ref_fret`, `guitar_type`, `left_handed` 메타데이터
+    - .txt : YOLO-Pose 4키포인트 정규화 라벨 (`0=body_top, 1=nut_top, 2=nut_bot, 3=body_bot`)
+
+    본 채보 작업에 영향을 주지 않도록 어떤 예외가 발생하더라도 경고만 남기고 None을 반환한다.
+    """
+    if req.manual_quad is None or len(req.manual_quad) != 4:
+        return None
+    video_path = sdir / "video.mp4"
+    if not video_path.exists():
+        return None
+
+    try:
+        cap = cv2.VideoCapture(str(video_path))
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        target_idx = int(round(max(0.0, float(req.manual_quad_time_sec or 0.0)) * fps))
+        if total_frames > 0:
+            target_idx = min(total_frames - 1, target_idx)
+        cap.set(cv2.CAP_PROP_POS_FRAMES, target_idx)
+        ok, frame = cap.read()
+        cap.release()
+        if not ok or frame is None:
+            return None
+
+        USER_CALIBRATION_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = f"{sdir.name}_{int(time.time())}"
+        img_path = USER_CALIBRATION_DIR / f"{stamp}.jpg"
+        meta_path = USER_CALIBRATION_DIR / f"{stamp}.json"
+        lbl_path = USER_CALIBRATION_DIR / f"{stamp}.txt"
+
+        cv2.imwrite(str(img_path), frame, [cv2.IMWRITE_JPEG_QUALITY, 94])
+        meta = {
+            "session_id": sdir.name,
+            "time_sec": float(req.manual_quad_time_sec or 0.0),
+            "manual_quad": req.manual_quad,
+            "manual_ref_fret": int(req.manual_ref_fret),
+            "guitar_type": guitar_type or req.guitar_type,
+            "left_handed": bool(req.left_handed),
+            "image_size": [int(frame.shape[1]), int(frame.shape[0])],
+        }
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        # manual_quad [nut_6E, ref12_6E, ref12_1e, nut_1e]를 Neck-Keypoints.pt 규약
+        # [body_top, nut_top, nut_bot, body_bot]으로 변환해 YOLO-Pose .txt 라벨도 함께 기록
+        h_f, w_f = frame.shape[:2]
+        mq = np.asarray(req.manual_quad, dtype=np.float64)
+        kpts = np.stack([mq[1], mq[0], mq[3], mq[2]], axis=0)
+        xs = np.clip(kpts[:, 0], 0.0, float(w_f))
+        ys = np.clip(kpts[:, 1], 0.0, float(h_f))
+        x_min, x_max = max(0.0, float(xs.min()) - 4.0), min(float(w_f), float(xs.max()) + 4.0)
+        y_min, y_max = max(0.0, float(ys.min()) - 4.0), min(float(h_f), float(ys.max()) + 4.0)
+        cx = (0.5 * (x_min + x_max)) / float(w_f)
+        cy = (0.5 * (y_min + y_max)) / float(h_f)
+        bw = (x_max - x_min) / float(w_f)
+        bh = (y_max - y_min) / float(h_f)
+        parts = [f"0 {cx:.6f} {cy:.6f} {bw:.6f} {bh:.6f}"]
+        for px, py in kpts:
+            vis = 2 if (0.0 <= px <= w_f and 0.0 <= py <= h_f) else 1
+            parts.append(f"{np.clip(px / w_f, 0.0, 1.0):.6f} {np.clip(py / h_f, 0.0, 1.0):.6f} {vis}")
+        lbl_path.write_text(" ".join(parts) + "\n", encoding="utf-8")
+        return meta_path
+    except Exception:
+        return None
+
+
 def _run_transcription_job(session_id: str, req: TranscriptionRequest) -> None:
     sdir = WORKSPACE_SESSIONS / session_id
     try:
@@ -201,10 +282,14 @@ def _run_transcription_job(session_id: str, req: TranscriptionRequest) -> None:
 
         JOBS[session_id].stage = "지판 격자 정합 및 양손 관절 비전 추적 중..."
         JOBS[session_id].percent = 58
+        # 사용자가 4점 보정 좌표를 제공한 경우 향후 YOLO-Pose 파인튜닝을 위해 능동 학습 샘플로 자동 저장
+        if req.manual_quad is not None and len(req.manual_quad) == 4:
+            _save_user_calibration_sample(sdir, req, guitar_type=audio_data.get("guitar_type"))
         observations, overlays = extract_video_observations(
             sdir,
             left_handed=req.left_handed,
             manual_quad=req.manual_quad,
+            manual_quad_time_sec=req.manual_quad_time_sec,
             manual_ref_fret=req.manual_ref_fret,
             sample_fps=15.0,
         )

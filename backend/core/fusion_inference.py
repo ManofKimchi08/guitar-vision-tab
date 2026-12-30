@@ -23,8 +23,19 @@ from .models import (
     open_map_to_midi_list,
     resolve_open_tuning_map,
 )
-from .vision_fretboard import FretboardTracker
+from .vision_fretboard import (
+    FretboardTracker,
+    _build_hand_exclusion_mask,
+    stabilize_shot_trajectories,
+    track_anchored_shot_bidirectional,
+)
 from .vision_hands import HandTracker
+from .vision_neural import (
+    PoseArmTracker,
+    get_fretboard_corner_detector,
+    get_neural_segmenter,
+    get_yolo_fretboard_detector,
+)
 
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
@@ -130,14 +141,38 @@ def _extract_hand_hints(
     return None, None
 
 
+def _extract_hand_polygons(
+    rich_hands: List[Dict[str, Any]],
+    demo_hint: Optional[Dict[str, Any]],
+    h: int,
+    w: int,
+) -> List[List[Tuple[float, float]]]:
+    polys: List[List[Tuple[float, float]]] = []
+    for rh in rich_hands or []:
+        lms = rh.get("landmarks") or []
+        if len(lms) >= 5:
+            polys.append([(float(p[0]) * w, float(p[1]) * h) for p in lms])
+    if not polys and demo_hint:
+        for key in ("left_hand", "right_hand"):
+            lms = demo_hint.get(key)
+            if lms and len(lms) >= 5:
+                polys.append([(float(p[0]) * w, float(p[1]) * h) for p in lms])
+    return polys
+
+
 def extract_video_observations(
     session_dir: Path,
     left_handed: bool = False,
     manual_quad: Optional[List[List[float]]] = None,
+    manual_quad_time_sec: float = 0.0,
     manual_ref_fret: int = 12,
     sample_fps: float = 15.0,
 ) -> Tuple[List[Dict[str, Any]], List[VisionOverlayFrame]]:
-    """Track fretboard & hands across the video at sample_fps."""
+    """Offline 2-Pass tracker:
+    Pass 1: Neural CLIPSeg + KP4 + Hand-Masked SE(2) + ECC tracking (or bidirectional anchor tracking).
+    Global: Constant rigid size lock per shot + Hampel outlier rejection + Forward-Backward RTS smoother.
+    Pass 2: Re-project cached hand landmarks onto the globally stabilized homography grids.
+    """
     video_path = session_dir / "video.mp4"
     cap = cv2.VideoCapture(str(video_path))
     fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
@@ -147,8 +182,19 @@ def extract_video_observations(
     demo_lm_path = session_dir / "demo_landmarks.json"
     demo_lm_data = json.loads(demo_lm_path.read_text(encoding="utf-8")) if demo_lm_path.exists() else None
 
-    fb_tracker = FretboardTracker(manual_quad=manual_quad, ref_fret=manual_ref_fret)
+    neural_seg = get_neural_segmenter("cpu")
+    corner_det = get_fretboard_corner_detector("cpu")
+    # 실제 기타 이미지 학습 YOLO 검출/4점 포즈/OBB 앙상블 검출기 로드 (CUDA 우선)
+    yolo_det = get_yolo_fretboard_detector("auto")
+    fb_tracker = FretboardTracker(
+        manual_quad=manual_quad,
+        ref_fret=manual_ref_fret,
+        neural_segmenter=neural_seg,
+        corner_detector=corner_det,
+        yolo_detector=yolo_det,
+    )
     hand_tracker = HandTracker()
+    pose_tracker = PoseArmTracker()
 
     observations: List[Dict[str, Any]] = []
     overlays: List[VisionOverlayFrame] = []
@@ -158,17 +204,48 @@ def extract_video_observations(
         if manual_quad is None and total_frames > 0:
             init_indices = np.linspace(0, max(0, total_frames - 1), num=min(16, max(1, total_frames)), dtype=int)
             init_samples: List[Tuple[Any, ...]] = []
-            for s_idx in init_indices:
+            for s_i, s_idx in enumerate(init_indices):
                 cap.set(cv2.CAP_PROP_POS_FRAMES, int(s_idx))
                 ok_s, s_frame = cap.read()
                 if not ok_s or s_frame is None:
                     continue
                 s_t = round(int(s_idx) / max(1.0, fps), 3)
                 s_demo = min(demo_lm_data, key=lambda d: abs(d["time_sec"] - s_t)) if demo_lm_data else None
-                s_hands = hand_tracker.detect_raw_hands(s_frame)
-                s_hints, s_hint_pts = _extract_hand_hints(s_hands, s_demo, s_frame.shape[0], s_frame.shape[1])
-                init_samples.append((s_frame, s_hints, s_hint_pts))
+                s_rich = hand_tracker.detect_raw_hands_rich(s_frame)
+                s_pose = pose_tracker.detect_arms(s_frame) if s_rich else None
+                s_neural = None
+                if neural_seg.ready and s_i < 5:
+                    s_pre0 = hand_tracker.estimate_hand_roles_prior(
+                        s_frame, s_rich, pose_arms=s_pose, neural_seg=None, left_handed=left_handed
+                    )
+                    s_neural = neural_seg.segment_guitar(
+                        s_frame,
+                        fretting_pt_xy=s_pre0["fretting_hand_xy"],
+                        picking_pt_xy=s_pre0["picking_hand_xy"],
+                    )
+                s_roles = hand_tracker.estimate_hand_roles_prior(
+                    s_frame, s_rich, pose_arms=s_pose, neural_seg=s_neural, left_handed=left_handed
+                )
+                s_hints, s_hint_pts = s_roles["hand_hint_ys"], s_roles["hand_hint_pts"]
+                if not s_rich and s_demo and s_demo.get("left_hand"):
+                    s_hints, s_hint_pts = _extract_hand_hints([], s_demo, s_frame.shape[0], s_frame.shape[1])
+                # 합성 데모 힌트 좌표만 있는 프레임에서도 운지 손 근접 게이트가 작동하도록 보강
+                s_eff_fret_xy = s_roles["fretting_hand_xy"]
+                if s_eff_fret_xy is None and s_hint_pts and s_hint_pts[0]:
+                    pts0 = s_hint_pts[0]
+                    s_eff_fret_xy = (
+                        float(np.median([p[0] for p in pts0])),
+                        float(np.median([p[1] for p in pts0])),
+                    )
+                init_samples.append((
+                    s_frame, s_hints, s_hint_pts,
+                    s_eff_fret_xy, s_roles["picking_hand_xy"], s_neural,
+                ))
             fb_tracker.initialize_consensus(init_samples)
+
+        pass_records: List[Dict[str, Any]] = []
+        anchor_grays: List[np.ndarray] = []
+        anchor_excl_masks: List[np.ndarray] = []
 
         cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
         for fidx in range(0, max(1, total_frames)):
@@ -179,42 +256,161 @@ def extract_video_observations(
             ok, frame = cap.retrieve()
             if not ok or frame is None:
                 break
+            h_f, w_f = frame.shape[:2]
             t_sec = round(fidx / max(1.0, fps), 3)
 
             demo_hint = None
             if demo_lm_data:
                 demo_hint = min(demo_lm_data, key=lambda d: abs(d["time_sec"] - t_sec))
 
-            raw_hands = hand_tracker.detect_raw_hands(frame)
-            hand_hint_ys, hand_hint_pts = _extract_hand_hints(raw_hands, demo_hint, frame.shape[0], frame.shape[1])
+            rich_hands = hand_tracker.detect_raw_hands_rich(frame)
+            pose_arms = pose_tracker.detect_arms(frame) if rich_hands else None
+            hand_polys = _extract_hand_polygons(rich_hands, demo_hint, h_f, w_f)
 
-            fb_res = fb_tracker.update(frame, hand_hint_ys=hand_hint_ys, hand_hint_pts=hand_hint_pts)
-            if fb_res["is_cut"]:
+            if manual_quad is not None:
+                # Solution 5: Collect grayscale & hand-exclusion masks for bidirectional rigid anchor tracking
+                anchor_grays.append(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
+                anchor_excl_masks.append(_build_hand_exclusion_mask((h_f, w_f), hand_polys))
+                pass_records.append({
+                    "time_sec": t_sec,
+                    "shape_hw": (h_f, w_f),
+                    "shot_id": 0,
+                    "is_cut": False,
+                    "visibility": "full",
+                    "partial_12tet": False,
+                    "confidence": 1.0,
+                    "raw_quad": None,
+                    "se2_delta": None,
+                    "quad": None,
+                    "grid": None,
+                    "rich_hands": rich_hands,
+                    "pose_arms": pose_arms,
+                    "neural_p": None,
+                    "demo_hint": demo_hint,
+                })
+                continue
+
+            pre0 = hand_tracker.estimate_hand_roles_prior(
+                frame, rich_hands, pose_arms=pose_arms, neural_seg=fb_tracker._cached_neural, left_handed=left_handed
+            )
+            neural_p = fb_tracker._get_neural_prior(
+                frame,
+                fretting_hand_xy=pre0["fretting_hand_xy"],
+                picking_hand_xy=pre0["picking_hand_xy"],
+                force=False,
+            )
+            role_prior = hand_tracker.estimate_hand_roles_prior(
+                frame, rich_hands, pose_arms=pose_arms, neural_seg=neural_p, left_handed=left_handed
+            )
+            hand_hint_ys, hand_hint_pts = role_prior["hand_hint_ys"], role_prior["hand_hint_pts"]
+            if not rich_hands and demo_hint and demo_hint.get("left_hand"):
+                hand_hint_ys, hand_hint_pts = _extract_hand_hints([], demo_hint, h_f, w_f)
+            # 합성 데모 힌트 좌표만 있는 프레임에서도 운지 손 근접 게이트가 작동하도록 중앙값 좌표 계산
+            eff_fretting_xy = role_prior["fretting_hand_xy"]
+            if eff_fretting_xy is None and hand_hint_pts and hand_hint_pts[0]:
+                pts0 = hand_hint_pts[0]
+                eff_fretting_xy = (
+                    float(np.median([p[0] for p in pts0])),
+                    float(np.median([p[1] for p in pts0])),
+                )
+
+            fb_res = fb_tracker.update(
+                frame,
+                hand_hint_ys=hand_hint_ys,
+                hand_hint_pts=hand_hint_pts,
+                fretting_hand_xy=eff_fretting_xy,
+                picking_hand_xy=role_prior["picking_hand_xy"],
+                neural_prior=neural_p,
+                hand_polygons=hand_polys,
+            )
+
+            # Drop heavy full-res masks from cached neural_p before storing across hundreds of frames
+            slim_neural = None
+            if neural_p is not None:
+                slim_neural = {
+                    "confident": bool(neural_p.get("confident", False)),
+                    "nut_on_right": neural_p.get("nut_on_right"),
+                    "angle_deg": neural_p.get("angle_deg"),
+                    "head_xy": neural_p.get("head_xy"),
+                    "body_xy": neural_p.get("body_xy"),
+                }
+
+            pass_records.append({
+                "time_sec": t_sec,
+                "shape_hw": (h_f, w_f),
+                "shot_id": int(fb_res.get("shot_id", 0)),
+                "is_cut": bool(fb_res.get("is_cut", False)),
+                "visibility": fb_res["visibility"],
+                "partial_12tet": bool(fb_res.get("partial_12tet", False)),
+                "confidence": float(fb_res.get("confidence", 0.0)),
+                "raw_quad": fb_res.get("quad"),
+                "max_u_end": fb_res.get("max_u_end"),
+                "se2_delta": fb_res.get("se2_delta"),
+                "quad": fb_res.get("quad"),
+                "grid": fb_res.get("grid"),
+                "rich_hands": rich_hands,
+                "pose_arms": pose_arms,
+                "neural_p": slim_neural,
+                "demo_hint": demo_hint,
+            })
+
+        # Global Pass: Rigid size lock + Hampel + Forward-Backward RTS smoother
+        if manual_quad is not None and pass_records:
+            idx_anchor = min(
+                range(len(pass_records)),
+                key=lambda i: abs(pass_records[i]["time_sec"] - float(manual_quad_time_sec or 0.0)),
+            )
+            anchored = track_anchored_shot_bidirectional(
+                anchor_grays,
+                anchor_excl_masks,
+                anchor_idx=idx_anchor,
+                manual_quad=manual_quad,
+                ref_fret=manual_ref_fret,
+            )
+            for rec, anc in zip(pass_records, anchored):
+                rec["quad"] = anc.get("quad")
+                rec["grid"] = anc.get("grid")
+                rec["visibility"] = anc.get("visibility", "full")
+                rec["partial_12tet"] = bool(anc.get("partial_12tet", False))
+                rec["confidence"] = float(anc.get("confidence", 1.0))
+        elif pass_records:
+            stabilize_shot_trajectories(pass_records, ref_fret=manual_ref_fret)
+
+        # Pass 2: Project cached hand landmarks onto the globally stabilized homography grids
+        hand_tracker.reset_temporal_state()
+        base_pixel = np.zeros((1, 1, 3), dtype=np.uint8)
+        for rec in pass_records:
+            if rec["is_cut"]:
                 hand_tracker.reset_temporal_state()
-
-            grid = fb_res.get("grid")
+            h_f, w_f = rec["shape_hw"]
+            shape_stub = np.broadcast_to(base_pixel, (h_f, w_f, 3))
+            grid = rec.get("grid")
             H_img_to_norm = grid["H_img_to_norm"] if grid is not None else None
-            partial_12tet = bool(fb_res.get("partial_12tet", False))
-            is_partial = fb_res["visibility"] == "partial" and not partial_12tet
+            partial_12tet = bool(rec.get("partial_12tet", False))
+            is_partial = rec["visibility"] == "partial" and not partial_12tet
+            fb_conf = float(rec.get("confidence", 0.0))
 
             h_res = hand_tracker.detect_frame(
-                frame,
-                fretboard_quad=fb_res.get("quad"),
+                shape_stub,
+                fretboard_quad=rec.get("quad"),
                 H_img_to_norm=H_img_to_norm,
                 left_handed=left_handed,
                 ref_fret=manual_ref_fret,
                 is_partial=is_partial,
-                demo_hint=demo_hint,
-                precomputed_mp_hands=raw_hands,
+                demo_hint=rec["demo_hint"],
+                precomputed_rich_hands=rec["rich_hands"],
+                pose_arms=rec["pose_arms"],
+                neural_seg=rec["neural_p"],
                 locked_nut_on_right=fb_tracker.locked_nut_on_right,
             )
 
             obs = {
-                "time_sec": t_sec,
-                "shot_id": int(fb_res.get("shot_id", 0)),
-                "visibility": fb_res["visibility"],
+                "time_sec": rec["time_sec"],
+                "shot_id": int(rec["shot_id"]),
+                "visibility": rec["visibility"],
                 "partial_12tet": partial_12tet,
-                "is_cut": fb_res["is_cut"],
+                "fretboard_confidence": fb_conf,
+                "is_cut": rec["is_cut"],
                 "fretting_fingers": h_res["fretting_fingers"],
                 "active_fret_window": h_res["active_fret_window"],
                 "is_barre": h_res["is_barre"],
@@ -226,20 +422,23 @@ def extract_video_observations(
             observations.append(obs)
 
             overlays.append(VisionOverlayFrame(
-                time_sec=t_sec,
-                fretboard_quad=fb_res.get("quad"),
+                time_sec=rec["time_sec"],
+                fretboard_quad=rec.get("quad"),
                 fret_lines=grid["fret_lines"] if grid else [],
                 string_lines=grid["string_lines"] if grid else [],
                 left_hand_landmarks=h_res["left_hand"],
                 right_hand_landmarks=h_res["right_hand"],
+                left_hand_finger_curls=h_res.get("left_hand_finger_curls"),
+                fretboard_confidence=round(fb_conf, 3),
                 active_fret_window=h_res["active_fret_window"],
                 is_barre=h_res["is_barre"],
                 detected_stroke=h_res["detected_stroke"],  # type: ignore[arg-type]
-                visibility_mode=fb_res["visibility"],
+                visibility_mode=rec["visibility"],
             ))
     finally:
         cap.release()
         hand_tracker.close()
+        pose_tracker.close()
 
     return observations, overlays
 
@@ -583,69 +782,132 @@ def _interpolate_anchor_frets(observations: List[Dict[str, Any]]) -> List[Option
     return anchors
 
 
+def _press_mm(fret: int) -> float:
+    """Physical distance in millimeters from nut face (0 mm) to press point of fret on 648 mm scale."""
+    if fret <= 0:
+        return 0.0
+    return 648.0 * (1.0 - (2.0 ** (-(float(fret) - 0.35) / 12.0)))
+
+
 def _enumerate_slice_assignments(
     slice_notes: List[Dict[str, Any]],
     tuning: str = "standard",
     capo: int = 0,
     open_map: Optional[Dict[int, int]] = None,
+    max_span_mm: float = 98.0,
 ) -> List[List[Tuple[int, int]]]:
-    """Generate valid (string, fret) assignments for simultaneous notes (no string collisions, playable span)."""
-    # Cap simultaneous polyphony at 6 strings by highest amplitude
-    ordered_idx = sorted(range(len(slice_notes)), key=lambda i: -slice_notes[i]["amplitude"])
-    if len(slice_notes) > 6:
-        ordered_idx = ordered_idx[:6]
+    """Generate valid (string, fret) assignments for simultaneous notes (no string collisions, biomechanical mm span).
 
-    active_cands = [
-        candidates_for_pitch(slice_notes[i]["midi_pitch"], tuning, capo, open_map=open_map)
-        for i in sorted(ordered_idx)
+    Expects slice_notes sorted by descending amplitude so dropping trailing overtone artifacts aligns 1-to-1 with sl[:m].
+    """
+    notes_capped = slice_notes[:6]
+    all_cands = [
+        candidates_for_pitch(n["midi_pitch"], tuning, capo, open_map=open_map)
+        for n in notes_capped
     ]
     valid: List[List[Tuple[int, int]]] = []
 
-    def backtrack(pos: int, used_strings: set[int], cur: List[Tuple[int, int]]) -> None:
-        if len(valid) >= 48:
+    def backtrack(cands: List[List[Tuple[int, int]]], pos: int, used_strings: set[int], cur: List[Tuple[int, int]]) -> None:
+        if len(valid) >= 64:
             return
-        if pos == len(active_cands):
+        if pos == len(cands):
             fretted = [f for _s, f in cur if f > 0]
-            if not fretted or (max(fretted) - min(fretted) <= 5):
+            if not fretted:
                 valid.append(list(cur))
+            else:
+                f_min, f_max = min(fretted), max(fretted)
+                if (f_max - f_min) <= 5 and (_press_mm(f_max) - _press_mm(f_min)) <= max_span_mm:
+                    valid.append(list(cur))
             return
-        for s, f in active_cands[pos]:
+        for s, f in cands[pos]:
             if s in used_strings:
                 continue
             used_strings.add(s)
             cur.append((s, f))
-            backtrack(pos + 1, used_strings, cur)
+            backtrack(cands, pos + 1, used_strings, cur)
             cur.pop()
             used_strings.remove(s)
 
-    backtrack(0, set(), [])
+    for m_sub in range(len(all_cands), 0, -1):
+        valid.clear()
+        backtrack(all_cands[:m_sub], 0, set(), [])
+        if valid:
+            return valid
 
-    # Fallback if strict span<=5 yielded nothing (e.g., wide arpeggio merged into one slice)
-    if not valid:
-        used: set[int] = set()
-        greedy: List[Tuple[int, int]] = []
-        for cands in active_cands:
-            pick = next((c for c in cands if c[0] not in used), cands[0])
-            used.add(pick[0])
-            greedy.append(pick)
-        valid.append(greedy)
-
-    return valid
+    return [[all_cands[0][0]]] if all_cands and all_cands[0] else [[]]
 
 
-def _assign_ergonomic_fingers(assign: List[Tuple[int, int]], is_barre: bool = False) -> List[int]:
-    fretted = sorted({f for _s, f in assign if f > 0})
-    if not fretted:
+def _assign_anatomical_fingers(
+    assign: List[Tuple[int, int]],
+    is_barre: bool = False,
+    vis_tips: Optional[List[Dict[str, Any]]] = None,
+    tip_offset: int = 0,
+) -> List[int]:
+    """Assign fingers 1..4 respecting millimeter spacing and strict non-crossing order."""
+    fretted_idx = [i for i, (_s, f) in enumerate(assign) if f > 0]
+    if not fretted_idx:
         return [0] * len(assign)
-    base_f = fretted[0]
-    fingers: List[int] = []
-    for _s, f in assign:
-        if f == 0:
-            fingers.append(0)
-        elif is_barre and f == base_f:
-            fingers.append(1)
+
+    base_f = min(assign[i][1] for i in fretted_idx)
+    base_mm = _press_mm(base_f)
+    fingers = [0] * len(assign)
+
+    # Sort fretted notes low-to-high fret, then bass-to-treble string (6->1)
+    ordered = sorted(fretted_idx, key=lambda i: (assign[i][1], -assign[i][0]))
+    for i in ordered:
+        s_num, f_num = assign[i]
+        if is_barre and f_num == base_f:
+            fingers[i] = 1
+            continue
+        gap_mm = _press_mm(f_num) - base_mm
+        if f_num == base_f:
+            fg = 1
+        elif gap_mm <= 38.0 and (f_num - base_f) == 1:
+            fg = 2
+        elif gap_mm <= 66.0:
+            fg = 3
         else:
-            fingers.append(int(np.clip(1 + (f - base_f), 1, 4)))
+            fg = 4
+        fingers[i] = int(np.clip(fg, 1, 4))
+
+    # Optionally refine with detected fingertip ONLY if monotonic non-crossing order is preserved
+    if vis_tips:
+        for i in ordered:
+            s_num, f_num = assign[i]
+            if is_barre and f_num == base_f:
+                continue
+            nearest_tip = min(
+                vis_tips,
+                key=lambda tip: abs(tip["string"] - s_num) + abs(tip["fret"] + tip_offset - f_num),
+            )
+            if abs(nearest_tip["string"] - s_num) <= 1 and abs(nearest_tip["fret"] + tip_offset - f_num) <= 1:
+                cand_fg = int(np.clip(int(nearest_tip["finger"]), 1, 4))
+                # Check non-crossing invariant against all other fretted notes
+                ok = True
+                for j in ordered:
+                    if j == i:
+                        continue
+                    fj = assign[j][1]
+                    if fj < f_num and fingers[j] >= cand_fg:
+                        ok = False
+                        break
+                    if fj > f_num and fingers[j] <= cand_fg:
+                        ok = False
+                        break
+                if ok:
+                    fingers[i] = cand_fg
+
+    # Final safety pass: enforce monotonic non-crossing across distinct frets
+    prev_f = -1
+    prev_fg = 0
+    for i in ordered:
+        f_num = assign[i][1]
+        if f_num > prev_f:
+            if fingers[i] <= prev_fg:
+                fingers[i] = int(min(4, prev_fg + 1))
+            prev_f = f_num
+            prev_fg = fingers[i]
+
     return fingers
 
 
@@ -665,13 +927,14 @@ def fuse_audio_and_vision(
     raw_notes = sorted(audio_data.get("notes", []), key=lambda n: (n["start_sec"], n["midi_pitch"]))
     effective_bpm = float(bpm or audio_data.get("bpm") or 120.0)
 
-    # Group into 38ms simultaneous chord/note slices
+    # Group into 38ms simultaneous chord/note slices sorted by descending amplitude
     slices: List[List[Dict[str, Any]]] = []
     for n in raw_notes:
         if not slices or abs(n["start_sec"] - slices[-1][0]["start_sec"]) > 0.038:
             slices.append([n])
         else:
             slices[-1].append(n)
+    slices = [sorted(sl, key=lambda x: -x["amplitude"])[:6] for sl in slices]
 
     if not slices:
         fallback_map = resolve_open_tuning_map("standard" if tuning == "auto" else tuning, custom_tuning_midi)
@@ -762,6 +1025,7 @@ def fuse_audio_and_vision(
 
         if has_vis_tips and obs is not None:
             tips = obs["fretting_fingers"]
+            fb_conf_w = float(np.clip(obs.get("fretboard_confidence", 0.75), 0.25, 1.0))
             vis_dist = 0.0
             for s, f in state:
                 if f == 0:
@@ -772,7 +1036,7 @@ def fuse_audio_and_vision(
                     for t in tips
                 ]
                 vis_dist += min(dists) if dists else 2.5
-            return ergo + 1.15 * vis_dist
+            return ergo + 1.15 * fb_conf_w * vis_dist
 
         if anchor is not None and fretted:
             return ergo + 0.90 * float(np.mean([abs(f - anchor) for f in fretted]))
@@ -877,9 +1141,11 @@ def fuse_audio_and_vision(
                 beat_pos = (sl[0]["start_sec"] / beat_sec) % 1.0
                 stroke = "down" if (beat_pos < 0.28 or beat_pos > 0.72) else "up"
 
-        # Assign fingers
+        # Assign anatomical non-crossing fingers
         is_barre = bool(obs and obs.get("is_barre"))
-        ergo_fingers = _assign_ergonomic_fingers(assign, is_barre=is_barre)
+        vis_tips = obs["fretting_fingers"] if (has_lh and obs and obs["fretting_fingers"]) else None
+        tip_off = 0 if (obs and obs.get("_calibrated")) else (partial_offset if vis_mode == "partial" else 0)
+        ergo_fingers = _assign_anatomical_fingers(assign, is_barre=is_barre, vis_tips=vis_tips, tip_offset=tip_off)
 
         if chord_name:
             chords_timeline.append(ChordTimelineItem(
@@ -895,16 +1161,7 @@ def fuse_audio_and_vision(
             if obs and obs.get("visual_palm_mute") and "palm_mute" not in techniques and f_num <= 7:
                 techniques.append("palm_mute")
 
-            # Match nearest detected fingertip if visible
             finger_num = ergo_fingers[k]
-            if has_lh and obs and obs["fretting_fingers"] and f_num > 0:
-                tip_off = 0 if obs.get("_calibrated") else (partial_offset if vis_mode == "partial" else 0)
-                nearest_tip = min(
-                    obs["fretting_fingers"],
-                    key=lambda tip: abs(tip["string"] - s_num) + abs(tip["fret"] + tip_off - f_num),
-                )
-                if abs(nearest_tip["string"] - s_num) <= 1 and abs(nearest_tip["fret"] + tip_off - f_num) <= 1:
-                    finger_num = int(nearest_tip["finger"])
 
             all_cands = candidates_for_pitch(raw["midi_pitch"], resolved_tuning, capo, open_map=open_map)
             alts = [FretAlternative(string=cs, fret=cf) for cs, cf in all_cands if not (cs == s_num and cf == f_num)]

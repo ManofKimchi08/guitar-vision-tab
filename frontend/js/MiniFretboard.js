@@ -1,4 +1,4 @@
-import { Fretboard3DHandGL, resolveHandFrameData } from "./Fretboard3DHand.js?v=2.5";
+import { Fretboard3DHandGL, resolveHandFrameData } from "./Fretboard3DHand.js?v=3.0";
 
 const FINGER_COLORS = {
   0: "#94a3b8",
@@ -78,7 +78,7 @@ export class MiniFretboardCard {
       this.root.querySelector("#mini-fb3d-hud"),
       {
         tiltDeg: 40,
-        yawDeg: 10,
+        yawDeg: -10,
         zoom: 1.50,
         compact: true,
         hudMode: "compact",
@@ -144,7 +144,8 @@ export class MiniFretboardCard {
     const nextLeft = Boolean(flag);
     if (this.mini3D.leftHand !== nextLeft) {
       this.mini3D.leftHand = nextLeft;
-      this.mini3D.yawDeg = Math.abs(this.mini3D.yawDeg) * (nextLeft ? -1 : 1);
+      this.mini3D.yawDeg = Math.abs(this.mini3D.yawDeg) * (nextLeft ? 1 : -1);
+      this.mini3D._staticKey = "";
     }
     this.draw();
   }

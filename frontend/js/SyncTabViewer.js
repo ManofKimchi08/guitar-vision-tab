@@ -1,4 +1,4 @@
-import { Fretboard3DHandGL, resolveHandFrameData } from "./Fretboard3DHand.js?v=2.5";
+import { Fretboard3DHandGL, resolveHandFrameData } from "./Fretboard3DHand.js?v=3.0";
 
 const TICKS_PER_QUARTER = 960;
 const STRING_LABELS = ["1e", "2B", "3G", "4D", "5A", "6E"];
@@ -127,7 +127,7 @@ export class SyncTabViewer {
                 <button type="button" class="hand3d-icon-btn" id="main-3d-zoom-in" title="확대">+</button>
                 <button type="button" class="hand3d-icon-btn" id="main-3d-cam-reset" title="시점 초기화">↺</button>
               </div>
-              <span id="main-3d-cam-readout" class="hand3d-readout">PITCH 40° · YAW +10°</span>
+              <span id="main-3d-cam-readout" class="hand3d-readout">PITCH 40° · YAW -10°</span>
             </div>
 
             <div class="hand3d-bar-group">
@@ -244,7 +244,7 @@ export class SyncTabViewer {
       this.root.querySelector("#main-fb3d-hud"),
       {
         tiltDeg: 40,
-        yawDeg: 10,
+        yawDeg: -10,
         zoom: 1.02,
         compact: false,
         hudMode: this.hudMode3D,
@@ -498,6 +498,17 @@ export class SyncTabViewer {
     if (notify) this.callbacks.onWoodChange?.(clean);
   }
 
+  setLeftHanded(flag) {
+    if (!this.main3D) return;
+    const nextLeft = Boolean(flag);
+    if (this.main3D.leftHand !== nextLeft) {
+      this.main3D.leftHand = nextLeft;
+      this.main3D.yawDeg = Math.abs(this.main3D.yawDeg) * (nextLeft ? 1 : -1);
+      this.main3D._staticKey = "";
+    }
+    if (this.viewMode === "3d") this.render3DStage();
+  }
+
   toggle3DView() {
     this.setViewMode(this.viewMode === "3d" ? this.lastScoreViewMode : "3d");
   }
@@ -574,11 +585,7 @@ export class SyncTabViewer {
     const maxFret = (result.notes || []).reduce((mx, n) => Math.max(mx, n.fret || 0), 15);
     if (this.main3D) {
       this.main3D.setMaxFrets(Math.max(17, Math.min(24, maxFret + 1)));
-      const nextLeft = Boolean(result.left_handed);
-      if (this.main3D.leftHand !== nextLeft) {
-        this.main3D.leftHand = nextLeft;
-        this.main3D.yawDeg = Math.abs(this.main3D.yawDeg) * (nextLeft ? -1 : 1);
-      }
+      this.setLeftHanded(result.left_handed);
     }
 
     this._updateInferredCounter();

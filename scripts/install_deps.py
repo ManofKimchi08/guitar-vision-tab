@@ -78,9 +78,10 @@ def main() -> None:
     run([py, "-m", "pip", "install", "--no-deps", "basic-pitch==0.4.0"])
 
     if has_nvidia_gpu():
-        print("NVIDIA GPU detected. Installing PyTorch (cu130) and testing ONNX Runtime GPU...", flush=True)
+        # ultralytics YOLO-Pose가 RTX/GTX GPU에서 즉시 CUDA로 동작하도록 torch, torchvision, torchaudio를 동일 cu130 인덱스로 설치
+        print("NVIDIA GPU detected. Installing PyTorch (cu130) + torchvision and testing ONNX Runtime GPU...", flush=True)
         run([
-            py, "-m", "pip", "install", "--force-reinstall", "--no-deps", "torch", "torchaudio",
+            py, "-m", "pip", "install", "--force-reinstall", "--no-deps", "torch", "torchvision", "torchaudio",
             "--index-url", "https://download.pytorch.org/whl/cu130",
         ])
         run([py, "-m", "pip", "install", "onnxruntime-gpu"])
@@ -93,14 +94,15 @@ def main() -> None:
                 run([py, "-m", "pip", "uninstall", "-y", "onnxruntime-directml"], check=False)
                 run([py, "-m", "pip", "install", "onnxruntime"])
     elif sys.platform == "win32":
-        print("Windows non-NVIDIA GPU/CPU detected. Installing PyTorch + onnxruntime-directml...", flush=True)
-        run([py, "-m", "pip", "install", "torch", "torchaudio"])
+        # AMD/Intel GPU 또는 CPU Windows 환경에서도 YOLO-Pose 및 오디오 분석이 동작하도록 torchvision 함께 설치
+        print("Windows non-NVIDIA GPU/CPU detected. Installing PyTorch + torchvision + onnxruntime-directml...", flush=True)
+        run([py, "-m", "pip", "install", "torch", "torchvision", "torchaudio"])
         run([py, "-m", "pip", "install", "onnxruntime-directml"])
         if not test_directml_ort(py):
             run([py, "-m", "pip", "uninstall", "-y", "onnxruntime-directml"], check=False)
             run([py, "-m", "pip", "install", "onnxruntime"])
     else:
-        run([py, "-m", "pip", "install", "torch", "torchaudio", "onnxruntime"])
+        run([py, "-m", "pip", "install", "torch", "torchvision", "torchaudio", "onnxruntime"])
 
     print("Dependency installation complete.", flush=True)
 
